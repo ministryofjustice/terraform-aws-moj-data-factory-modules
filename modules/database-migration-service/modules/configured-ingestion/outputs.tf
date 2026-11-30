@@ -61,3 +61,14 @@ output "processing_runtimes" {
     }
   }
 }
+
+output "batch_controllers" {
+  description = "Published batch controller ARNs keyed by configured service."
+
+  value = {
+    for service, controller in module.batch_controller :
+    service => {
+      qualified_function_arn = controller.qualified_function_arn
+    }
+  }
+}
