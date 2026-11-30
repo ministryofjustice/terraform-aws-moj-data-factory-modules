@@ -29,6 +29,18 @@ data "aws_iam_policy_document" "receiver_operations" {
     ]
     resources = [aws_dynamodb_table.operations.arn]
   }
+
+  statement {
+    sid       = "DecryptProcessingOperationsTable"
+    actions   = ["kms:Decrypt"]
+    resources = [var.operations_kms_key_arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["dynamodb.${aws_dynamodb_table.operations.region}.${data.aws_partition.current.dns_suffix}"]
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "receiver_operations" {
@@ -54,6 +66,18 @@ data "aws_iam_policy_document" "worker_operations" {
       "dynamodb:ListStreams",
     ]
     resources = [aws_dynamodb_table.operations.stream_arn]
+  }
+
+  statement {
+    sid       = "DecryptProcessingOperationsTable"
+    actions   = ["kms:Decrypt"]
+    resources = [var.operations_kms_key_arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["dynamodb.${aws_dynamodb_table.operations.region}.${data.aws_partition.current.dns_suffix}"]
+    }
   }
 }
 
