@@ -264,3 +264,34 @@ def test_standard_worker_processes_pinned_raw_version_and_replays(
     }
     after = s3.list_object_versions(Bucket=bucket, Prefix="processing/")["Versions"]
     assert after == before
+
+def test_accepts_dms_full_load_metadata_columns():
+    contract = b'{"fields": [{"name": "id"}]}'
+    parquet = make_parquet({
+        "id": [1, 2],
+        "Op": ["I", "I"],
+        "_timestamp": ["2026-11-30 12:00:00", "2026-11-30 12:00:00"],
+    })
+
+    assert inspect_parquet_batch(contract, (parquet,)) == (2,)
+
+
+def test_rejects_unexpected_columns_alongside_dms_metadata():
+    contract = b'{"fields": [{"name": "id"}]}'
+    parquet = make_parquet({
+        "id": [1],
+        "Op": ["I"],
+        "_timestamp": ["2026-11-30 12:00:00"],
+        "unexpected": ["value"],
+    })
+
+    with pytest.raises(ProcessingInputError, match="entry 1 has different columns"):
+        inspect_parquet_batch(contract, (parquet,))
+
+
+def test_requires_metadata_named_column_when_declared_in_contract():
+    contract = b'{"fields": [{"name": "id"}, {"name": "Op"}]}'
+    parquet = make_parquet({"id": [1]})
+
+    with pytest.raises(ProcessingInputError, match="entry 1 has different columns"):
+        inspect_parquet_batch(contract, (parquet,))
