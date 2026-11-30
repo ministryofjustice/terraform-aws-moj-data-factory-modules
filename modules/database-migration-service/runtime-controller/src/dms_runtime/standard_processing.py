@@ -21,6 +21,8 @@ from dms_runtime.processing_result_store import (
 from dms_runtime.processing_worker import ProcessingWorker
 from ingestion_registry.references import S3ObjectReference
 
+DMS_FULL_LOAD_METADATA_COLUMNS = frozenset({"Op", "_timestamp"})
+
 
 def inspect_parquet_batch(
     contract_bytes: bytes,
@@ -43,6 +45,7 @@ def inspect_parquet_batch(
         raise ProcessingInputError("Invalid registered contract fields") from error
 
     expected_columns = sorted(columns)
+    metadata_only_columns = DMS_FULL_LOAD_METADATA_COLUMNS - set(columns)
     row_counts = []
     for index, data in enumerate(parquet_objects, start=1):
         try:
@@ -54,7 +57,10 @@ def inspect_parquet_batch(
                 f"Raw manifest entry {index} is not readable Parquet"
             ) from error
 
-        if sorted(actual_columns) != expected_columns:
+        comparable_columns = [
+            name for name in actual_columns if name not in metadata_only_columns
+        ]
+        if sorted(comparable_columns) != expected_columns:
             raise ProcessingInputError(
                 f"Raw manifest entry {index} has different columns "
                 "from the registered contract"
