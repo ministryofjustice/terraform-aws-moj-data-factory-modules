@@ -298,3 +298,18 @@ variable "processing_runtimes" {
   default  = {}
   nullable = false
 }
+
+variable "batch_controller_services" {
+  description = "Configured services that should deploy a batch controller for Processing."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = length(setsubtract(
+      var.batch_controller_services,
+      toset(keys(var.processing_runtimes)),
+    )) == 0
+    error_message = "Each batch controller service must have a configured Processing runtime."
+  }
+}

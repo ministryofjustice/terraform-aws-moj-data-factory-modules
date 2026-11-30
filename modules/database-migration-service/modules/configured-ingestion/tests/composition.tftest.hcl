@@ -315,12 +315,18 @@ run "processing_is_disabled_by_default" {
     condition     = length(output.processing_runtimes) == 0
     error_message = "Processing must be explicitly enabled per service."
   }
+
+  assert {
+    condition     = length(output.batch_controllers) == 0
+    error_message = "Batch controllers must be explicitly enabled per service."
+  }
 }
 
 run "processing_exposes_the_published_receiver_for_one_service" {
   command = plan
 
   variables {
+    batch_controller_services = ["sandbox-postgres"]
     processing_runtimes = {
       sandbox-postgres = {
         operations_kms_key_arn = "arn:aws:kms:eu-west-2:111122223333:key/11111111-1111-4111-8111-111111111111"
@@ -372,5 +378,10 @@ run "processing_exposes_the_published_receiver_for_one_service" {
   assert {
     condition     = length(output.deployments) == 3
     error_message = "Enabling Processing must retain the existing ingestion deployments."
+  }
+
+  assert {
+    condition     = toset(keys(output.batch_controllers)) == toset(["sandbox-postgres"])
+    error_message = "Only sandbox-postgres should expose a batch controller."
   }
 }
