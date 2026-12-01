@@ -2,10 +2,16 @@ data "aws_partition" "current" {}
 
 locals {
   processing_s3_arn = "arn:${data.aws_partition.current.partition}:s3:::"
-  input_object_arns = distinct([
-    for location in values(var.input_locations) :
-    "${local.processing_s3_arn}${location.bucket_name}/${location.prefix}*"
-  ])
+  input_object_arns = distinct(concat(
+    [
+      for location in values(var.input_locations) :
+      "${local.processing_s3_arn}${location.bucket_name}/${location.prefix}*"
+    ],
+    [
+      for prefix in sort(tolist(var.additional_raw_prefixes)) :
+      "${local.processing_s3_arn}${var.input_locations["raw"].bucket_name}/${prefix}*"
+    ]
+  ))
   output_object_arns = [
     for directory in ["data", "results"] :
     "${local.processing_s3_arn}${var.output.bucket_name}/${var.output.prefix}${directory}/*"

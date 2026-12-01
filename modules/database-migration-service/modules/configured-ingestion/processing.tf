@@ -35,9 +35,10 @@ module "processing" {
   operations_kms_key_arn      = each.value.operations_kms_key_arn
   deletion_protection_enabled = each.value.deletion_protection_enabled
 
-  input_bucket_owners = each.value.input_bucket_owners
-  input_locations     = each.value.input_locations
-  input_kms_key_arns  = each.value.input_kms_key_arns
+  input_bucket_owners     = each.value.input_bucket_owners
+  input_locations         = each.value.input_locations
+  additional_raw_prefixes = each.value.additional_raw_prefixes
+  input_kms_key_arns      = each.value.input_kms_key_arns
 
   output             = each.value.output
   output_kms_key_arn = each.value.output_kms_key_arn

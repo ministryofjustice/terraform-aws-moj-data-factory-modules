@@ -252,7 +252,7 @@ resource "terraform_data" "configuration_contract" {
   }
 }
 
-resource "aws_s3_object" "configuration" {
+resource "aws_s3_object" "current_configuration" {
   bucket = var.configuration_store.bucket_name
   key    = "${var.configuration_store.prefix}${local.configuration_sha256}.json"
 
@@ -282,5 +282,13 @@ resource "aws_s3_object" "configuration" {
 
       error_message = "The configuration bucket must have versioning enabled."
     }
+  }
+}
+
+removed {
+  from = aws_s3_object.configuration
+
+  lifecycle {
+    destroy = false
   }
 }

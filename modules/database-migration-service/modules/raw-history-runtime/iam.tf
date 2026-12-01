@@ -116,13 +116,32 @@ data "aws_iam_policy_document" "runtime" {
     effect  = "Allow"
     actions = ["s3:GetObjectVersion"]
     resources = [
-      "${local.s3_arn_prefix}${var.configuration_store.bucket_name}/${aws_s3_object.configuration.key}",
+      "${local.s3_arn_prefix}${var.configuration_store.bucket_name}/${aws_s3_object.current_configuration.key}",
     ]
 
     condition {
       test     = "StringEquals"
       variable = "s3:VersionId"
-      values   = [aws_s3_object.configuration.version_id]
+      values   = [aws_s3_object.current_configuration.version_id]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.retained_configuration_versions
+
+    content {
+      sid     = "ReadRetainedReceiverConfiguration${statement.key}"
+      effect  = "Allow"
+      actions = ["s3:GetObjectVersion"]
+      resources = [
+        "${local.s3_arn_prefix}${var.configuration_store.bucket_name}/${var.configuration_store.prefix}${statement.key}.json",
+      ]
+
+      condition {
+        test     = "StringEquals"
+        variable = "s3:VersionId"
+        values   = [statement.value]
+      }
     }
   }
 
