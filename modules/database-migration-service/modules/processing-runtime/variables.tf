@@ -132,6 +132,31 @@ variable "input_locations" {
   }
 }
 
+variable "additional_raw_prefixes" {
+  description = "Additional approved Raw landing prefixes in the configured Raw input bucket."
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for prefix in var.additional_raw_prefixes : try(
+        endswith(prefix, "/") &&
+        prefix == trimspace(prefix) &&
+        !strcontains(prefix, "*") &&
+        !strcontains(prefix, "?") &&
+        !strcontains(prefix, "\\") &&
+        alltrue([
+          for part in split("/", trimsuffix(prefix, "/")) :
+          !contains(["", ".", ".."], part)
+        ]),
+        false
+      )
+    ])
+    error_message = "Additional Raw prefixes must be relative, end in /, and contain no wildcards, empty segments, or traversal segments."
+  }
+}
+
 variable "input_kms_key_arns" {
   description = "KMS keys used to encrypt the pinned S3 inputs."
   type        = set(string)

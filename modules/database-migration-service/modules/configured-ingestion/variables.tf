@@ -214,6 +214,8 @@ variable "raw_history_runtimes" {
       kms_key_arn  = string
     })
 
+    retained_configuration_versions = optional(map(string), {})
+
     history_bucket = object({
       bucket_name  = string
       bucket_owner = string
@@ -284,7 +286,8 @@ variable "processing_runtimes" {
       bucket_name = string
       prefix      = string
     }))
-    input_kms_key_arns = optional(set(string), [])
+    additional_raw_prefixes = optional(set(string), [])
+    input_kms_key_arns      = optional(set(string), [])
     output = object({
       bucket_name  = string
       bucket_owner = string

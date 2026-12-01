@@ -101,6 +101,8 @@ module "raw_history" {
   registry             = var.registry
   registry_kms_key_arn = var.registry_kms_key_arn
 
+  retained_configuration_versions = var.raw_history_runtimes[each.key].retained_configuration_versions
+
   published_documents = var.runtime_settings[
     each.key
   ].published_documents

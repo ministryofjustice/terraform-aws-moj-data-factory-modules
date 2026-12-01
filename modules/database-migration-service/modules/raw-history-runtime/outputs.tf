@@ -12,8 +12,8 @@ output "configuration_reference" {
 
   value = {
     bucket_name = var.configuration_store.bucket_name
-    object_key  = aws_s3_object.configuration.key
-    version_id  = aws_s3_object.configuration.version_id
+    object_key  = aws_s3_object.current_configuration.key
+    version_id  = aws_s3_object.current_configuration.version_id
     sha256      = local.configuration_sha256
   }
 }

@@ -227,3 +227,25 @@ variable "log_retention_days" {
   default     = 30
   nullable    = false
 }
+
+variable "retained_configuration_versions" {
+  description = "SHA-256 digests of retained receiver configurations mapped to their S3 version IDs."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for sha256, version_id in var.retained_configuration_versions : try(
+        can(regex("^[0-9a-f]{64}$", sha256)) &&
+        version_id != "" &&
+        version_id != "null" &&
+        trimspace(version_id) == version_id &&
+        !strcontains(version_id, "&{") &&
+        !strcontains(version_id, "$${"),
+        false
+      )
+    ])
+    error_message = "Retained configurations require a lowercase SHA-256 digest and a non-null literal S3 version ID."
+  }
+}
