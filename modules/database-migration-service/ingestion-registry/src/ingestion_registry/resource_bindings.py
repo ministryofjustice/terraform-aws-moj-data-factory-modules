@@ -147,12 +147,19 @@ class IngestionResourceBindings:
                 "created_at": timestamp,
             }
 
-            actions.extend(
-                [
-                    registry._put_new(record),
-                    registry._put_new(reservation),
-                ]
-            )
+            actions.append(registry._put_new(record))
+            previous = registry._read(boundary_key, "RESERVATION")
+
+            if previous is None:
+                actions.append(registry._put_new(reservation))
+            else:
+                actions.extend(
+                    self._transfer_cancelled_reservation(
+                        previous=previous,
+                        reservation=reservation,
+                        task_arn=snapshot["resources"]["replication_task_arn"],
+                    )
+                )
         else:
             record = existing
 
@@ -229,6 +236,108 @@ class IngestionResourceBindings:
             raise
 
         return copy.deepcopy(record)
+
+    def _transfer_cancelled_reservation(
+        self,
+        *,
+        previous: dict[str, Any],
+        reservation: dict[str, Any],
+        task_arn: str,
+    ) -> list[dict[str, Any]]:
+        registry = self.registry
+        previous_id = previous.get("ingestion_id")
+        boundary_fields = (
+            "record_type",
+            "table_identity",
+            "extraction_generation",
+            "bucket_name",
+            "prefix",
+        )
+
+        if (
+            not isinstance(previous_id, str)
+            or not previous_id
+            or previous_id == reservation["ingestion_id"]
+            or any(
+                previous.get(field) != reservation[field]
+                for field in boundary_fields
+            )
+        ):
+            raise BindingConflict("Landing reservation belongs to a different binding")
+
+        previous_pk = f"INGESTION#{previous_id}"
+        previous_meta = registry._read(previous_pk, "META") or {}
+        cancelled_binding = registry._read(previous_pk, "BINDING") or {}
+        receipt = registry._read(previous_pk, "CANCELLATION") or {}
+        fingerprint = cancelled_binding.get("binding_fingerprint")
+
+        if (
+            previous_meta.get("status") != "CANCELLED"
+            or cancelled_binding.get("boundary_key") != reservation["pk"]
+            or not fingerprint
+            or receipt.get("record_type") != "INGESTION_CANCELLATION"
+            or receipt.get("ingestion_id") != previous_id
+            or receipt.get("binding_fingerprint") != fingerprint
+            or receipt.get("task_arn") != task_arn
+        ):
+            raise BindingConflict(
+                "Landing reservation can only be transferred after "
+                "verified pre-start cancellation of the same task and boundary"
+            )
+
+        return [
+            {
+                "ConditionCheck": {
+                    "TableName": registry.table_name,
+                    "Key": registry._encode({"pk": previous_pk, "sk": "META"}),
+                    "ConditionExpression": "#status = :cancelled",
+                    "ExpressionAttributeNames": {"#status": "status"},
+                    "ExpressionAttributeValues": registry._encode({
+                        ":cancelled": "CANCELLED",
+                    }),
+                }
+            },
+            {
+                "ConditionCheck": {
+                    "TableName": registry.table_name,
+                    "Key": registry._encode({
+                        "pk": previous_pk,
+                        "sk": "CANCELLATION",
+                    }),
+                    "ConditionExpression": (
+                        "record_type = :type AND ingestion_id = :owner "
+                        "AND binding_fingerprint = :fingerprint AND task_arn = :task"
+                    ),
+                    "ExpressionAttributeValues": registry._encode({
+                        ":type": "INGESTION_CANCELLATION",
+                        ":owner": previous_id,
+                        ":fingerprint": fingerprint,
+                        ":task": task_arn,
+                    }),
+                }
+            },
+            {
+                "Put": {
+                    "TableName": registry.table_name,
+                    "Item": registry._encode(reservation),
+                    "ConditionExpression": (
+                        "ingestion_id = :owner AND record_type = :type "
+                        "AND table_identity = :table "
+                        "AND extraction_generation = :generation "
+                        "AND bucket_name = :bucket AND #prefix = :prefix"
+                    ),
+                    "ExpressionAttributeNames": {"#prefix": "prefix"},
+                    "ExpressionAttributeValues": registry._encode({
+                        ":owner": previous_id,
+                        ":type": reservation["record_type"],
+                        ":table": reservation["table_identity"],
+                        ":generation": reservation["extraction_generation"],
+                        ":bucket": reservation["bucket_name"],
+                        ":prefix": reservation["prefix"],
+                    }),
+                }
+            },
+        ]
 
     @staticmethod
     def _validate(

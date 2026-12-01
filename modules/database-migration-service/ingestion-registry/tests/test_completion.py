@@ -19,6 +19,7 @@ from ingestion_registry.progress import IngestionProgress, ProgressConflict
 from ingestion_registry.references import S3ObjectReference
 from ingestion_registry.requests import NewIngestionRequest
 from ingestion_registry.task_groups import TaskGroupOwnership
+from ingestion_registry.resource_bindings import BindingConflict
 
 
 @pytest.fixture
@@ -793,3 +794,59 @@ def test_cancel_before_task_claim_rejects_unsafe_cancellation(
     assert registry._read(partition_key, "CANCELLATION") is None
     assert registry._read(partition_key, "META") == metadata_before
     assert registry._read(table.partition_key, "HEAD") == head_before
+
+@pytest.mark.parametrize("has_receipt", [True, False], ids=["transfer", "no-receipt"])
+def test_pin_reuses_landing_only_after_verified_cancellation(
+    binding_setup, has_receipt
+):
+    registry, ownership, admitted, clock, claim, bindings, binding = binding_setup
+    pinned = bindings.pin(claim, binding)
+    old_pk = f"INGESTION#{admitted.ingestion_id}"
+    old_meta = registry._read(old_pk, "META")
+    table = TableIdentity(**old_meta["table_identity"])
+    boundary_key = pinned["boundary_key"]
+    original_reservation = registry._read(boundary_key, "RESERVATION")
+
+    progress = IngestionProgress(registry, clock=lambda: clock["now"])
+    completion = IngestionCompletion(progress, clock=lambda: clock["now"])
+    receipt = completion.cancel_before_task_claim(claim)
+
+    if not has_receipt:
+        registry.client.delete_item(
+            TableName=registry.table_name,
+            Key=registry._encode({"pk": old_pk, "sk": "CANCELLATION"}),
+        )
+
+    next_ingestion = registry.admit(
+        NewIngestionRequest(
+            request_id="reuse-cancelled-landing",
+            operation="REINGESTION",
+            table=table,
+            configuration_revision=old_meta["configuration_revision"],
+            artifact_revision=old_meta["artifact_revision"],
+            extraction_generation=old_meta["extraction_generation"],
+        )
+    )
+    next_claim = ownership.claim(
+        ingestion_id=next_ingestion.ingestion_id,
+        execution_id="reuse-cancelled-landing-execution",
+    )
+    next_pk = f"INGESTION#{next_ingestion.ingestion_id}"
+
+    if not has_receipt:
+        with pytest.raises(BindingConflict, match="verified pre-start cancellation"):
+            bindings.pin(next_claim, binding)
+
+        assert registry._read(next_pk, "BINDING") is None
+        assert registry._read(boundary_key, "RESERVATION") == original_reservation
+        return
+
+    new_binding = bindings.pin(next_claim, binding)
+
+    assert new_binding["boundary_key"] == boundary_key
+    assert registry._read(boundary_key, "RESERVATION")["ingestion_id"] == (
+        next_ingestion.ingestion_id
+    )
+    assert bindings.pin(next_claim, binding) == new_binding
+    assert registry._read(old_pk, "BINDING") == pinned
+    assert registry._read(old_pk, "CANCELLATION") == receipt
