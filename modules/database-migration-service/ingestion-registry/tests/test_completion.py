@@ -15,9 +15,10 @@ from ingestion_registry.ownership import (
     OwnershipLost,
     OwnershipUnavailable,
 )
-from ingestion_registry.progress import IngestionProgress
+from ingestion_registry.progress import IngestionProgress, ProgressConflict
 from ingestion_registry.references import S3ObjectReference
 from ingestion_registry.requests import NewIngestionRequest
+from ingestion_registry.task_groups import TaskGroupOwnership
 
 
 @pytest.fixture
@@ -730,5 +731,65 @@ def test_abandonment_rejection_preserves_head(binding_setup, failed_stage):
         completion.abandon_failed_processing(attempted_claim)
 
     assert registry._read(partition_key, "ABANDONMENT") is None
+    assert registry._read(partition_key, "META") == metadata_before
+    assert registry._read(table.partition_key, "HEAD") == head_before
+
+def test_cancel_before_task_claim_releases_head_and_is_idempotent(binding_setup):
+    registry, ownership, admitted, clock, claim, bindings, binding = binding_setup
+    pinned = bindings.pin(claim, binding)
+    progress = IngestionProgress(registry, clock=lambda: clock["now"])
+    completion = IngestionCompletion(progress, clock=lambda: clock["now"])
+    partition_key = f"INGESTION#{admitted.ingestion_id}"
+
+    before = registry._read(partition_key, "META")
+    table = TableIdentity(**before["table_identity"])
+
+    receipt = completion.cancel_before_task_claim(claim)
+
+    assert registry._read(partition_key, "META")["status"] == "CANCELLED"
+    head = registry._read(table.partition_key, "HEAD")
+    assert "active_ingestion_id" not in head
+    assert int(head["latest_version"]) == int(before["ingestion_version"])
+    assert receipt["binding_fingerprint"] == pinned["binding_fingerprint"]
+    assert registry._read(partition_key, "CANCELLATION") == receipt
+    assert completion.cancel_before_task_claim(claim) == receipt
+
+    with pytest.raises(OwnershipUnavailable):
+        ownership.claim(
+            ingestion_id=admitted.ingestion_id,
+            execution_id="another-execution",
+        )
+
+@pytest.mark.parametrize("blocker", ["task-owner", "stale-claim"])
+def test_cancel_before_task_claim_rejects_unsafe_cancellation(
+    binding_setup, blocker
+):
+    registry, _, admitted, clock, claim, bindings, binding = binding_setup
+    bindings.pin(claim, binding)
+    progress = IngestionProgress(registry, clock=lambda: clock["now"])
+    completion = IngestionCompletion(progress, clock=lambda: clock["now"])
+    partition_key = f"INGESTION#{admitted.ingestion_id}"
+
+    if blocker == "task-owner":
+        TaskGroupOwnership(registry, clock=lambda: clock["now"]).claim(
+            ingestion_id=admitted.ingestion_id,
+            execution_id=claim.execution_id,
+            lease_seconds=900,
+        )
+        attempted_claim = claim
+        expected_error = ProgressConflict
+    else:
+        attempted_claim = replace(claim, fencing_token=claim.fencing_token + 1)
+        expected_error = OwnershipLost
+
+    metadata_before = registry._read(partition_key, "META")
+    table = TableIdentity(**metadata_before["table_identity"])
+    head_before = registry._read(table.partition_key, "HEAD")
+    assert head_before["active_ingestion_id"] == admitted.ingestion_id
+
+    with pytest.raises(expected_error):
+        completion.cancel_before_task_claim(attempted_claim)
+
+    assert registry._read(partition_key, "CANCELLATION") is None
     assert registry._read(partition_key, "META") == metadata_before
     assert registry._read(table.partition_key, "HEAD") == head_before

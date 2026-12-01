@@ -10,7 +10,7 @@ from typing import Any
 from ingestion_registry.extraction_policy import (
     resolve_extraction_policy,
 )
-from ingestion_registry.identity import TableIdentity
+from ingestion_registry.identity import TableIdentity, identity_digest
 from ingestion_registry.ownership import OwnershipClaim
 from ingestion_registry.progress import (
     IngestionProgress,
@@ -262,6 +262,112 @@ class IngestionCompletion:
             self.progress._commit(actions)
         except ProgressConflict:
             existing = registry._read(partition_key, "ABANDONMENT")
+            if existing is None:
+                raise
+            return copy.deepcopy(existing)
+
+        return copy.deepcopy(receipt)
+
+    def cancel_before_task_claim(
+        self,
+        claim: OwnershipClaim,
+    ) -> dict[str, Any]:
+        registry = self.registry
+        partition_key = f"INGESTION#{claim.ingestion_id}"
+
+        existing = registry._read(partition_key, "CANCELLATION")
+        if existing is not None:
+            return copy.deepcopy(existing)
+
+        ingestion = registry._read(partition_key, "META")
+        if ingestion is None or ingestion["status"] != "CREATED":
+            raise CompletionConflict("Cancellation requires a CREATED ingestion")
+
+        pinned = registry._read(partition_key, "BINDING")
+        if pinned is None:
+            raise CompletionConflict("Cancellation requires a pinned task binding")
+
+        task_arn = pinned["binding"]["resources"]["replication_task_arn"]
+        task_key = "DMSTASK#" + identity_digest([task_arn])
+        table = TableIdentity(**ingestion["table_identity"])
+        version = int(ingestion["ingestion_version"])
+        now = self.clock()
+        timestamp = datetime.fromtimestamp(now, tz=timezone.utc).isoformat()
+
+        receipt = {
+            "pk": partition_key,
+            "sk": "CANCELLATION",
+            "record_type": "INGESTION_CANCELLATION",
+            "ingestion_id": claim.ingestion_id,
+            "ingestion_version": version,
+            "task_arn": task_arn,
+            "binding_fingerprint": pinned["binding_fingerprint"],
+            "execution_id": claim.execution_id,
+            "attempt": claim.attempt,
+            "fencing_token": claim.fencing_token,
+            "cancelled_at": timestamp,
+        }
+
+        ownership_guard, metadata_guard = self.progress._guards(claim, now)
+        metadata_update = dict(metadata_guard["ConditionCheck"])
+        metadata_update["ConditionExpression"] += " AND #status = :created"
+        metadata_update["UpdateExpression"] = (
+            "SET #status = :cancelled, cancelled_at = :now, updated_at = :now"
+        )
+        metadata_update["ExpressionAttributeValues"] = {
+            **metadata_update["ExpressionAttributeValues"],
+            **registry._encode({":cancelled": "CANCELLED", ":now": timestamp}),
+        }
+
+        actions = [
+            ownership_guard,
+            {"Update": metadata_update},
+            {
+                "ConditionCheck": {
+                    "TableName": registry.table_name,
+                    "Key": registry._encode(
+                        {"pk": partition_key, "sk": "BINDING"}
+                    ),
+                    "ConditionExpression": "binding_fingerprint = :fingerprint",
+                    "ExpressionAttributeValues": registry._encode(
+                        {":fingerprint": pinned["binding_fingerprint"]}
+                    ),
+                }
+            },
+            {
+                "ConditionCheck": {
+                    "TableName": registry.table_name,
+                    "Key": registry._encode({"pk": task_key, "sk": "OWNERSHIP"}),
+                    "ConditionExpression": "attribute_not_exists(pk)",
+                }
+            },
+            {
+                "Update": {
+                    "TableName": registry.table_name,
+                    "Key": registry._encode(
+                        {"pk": table.partition_key, "sk": "HEAD"}
+                    ),
+                    "UpdateExpression": (
+                        "SET updated_at = :now REMOVE active_ingestion_id"
+                    ),
+                    "ConditionExpression": (
+                        "active_ingestion_id = :ingestion "
+                        "AND latest_version = :version"
+                    ),
+                    "ExpressionAttributeValues": registry._encode({
+                        ":now": timestamp,
+                        ":ingestion": claim.ingestion_id,
+                        ":version": version,
+                    }),
+                }
+            },
+            registry._put_new(receipt),
+        ]
+
+        try:
+            self.progress._commit(actions)
+        except ProgressConflict:
+            existing = registry._read(partition_key, "CANCELLATION")
             if existing is None:
                 raise
             return copy.deepcopy(existing)
