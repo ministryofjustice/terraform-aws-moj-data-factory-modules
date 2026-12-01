@@ -9,6 +9,22 @@ variable "name_prefix" {
   }
 }
 
+variable "retained_processing_receiver_versions" {
+  description = "Previously published Processing receiver versions to allow for pinned ingestions, keyed by service."
+  type        = map(set(string))
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition = alltrue(flatten([
+      for versions in values(var.retained_processing_receiver_versions) : [
+        for version in versions : can(regex("^[1-9][0-9]*$", version))
+      ]
+    ]))
+    error_message = "Retained Processing receiver versions must be positive numeric Lambda versions."
+  }
+}
+
 variable "compiled_artifacts" {
   description = "Reviewed compiler artifacts indexed by source/extraction-generation."
   type        = any
