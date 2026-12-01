@@ -14,11 +14,12 @@ from dms_runtime.batch_processing import (
     BatchPublication,
     BatchRawHistory,
     ProcessingCompletion,
+    ProcessingFailed,
 )
 from ingestion_registry.admission import IngestionRegistry
 from ingestion_registry.identity import TableIdentity
 from ingestion_registry.ownership import IngestionOwnership, OwnershipLost
-from ingestion_registry.progress import IngestionProgress
+from ingestion_registry.progress import IngestionProgress, ProgressConflict
 from ingestion_registry.requests import NewIngestionRequest
 
 
@@ -497,3 +498,82 @@ def test_renewed_batch_owner_can_poll_past_original_expiry(processing_setup):
 
     adapter.lookup.assert_called_once_with(operation_id=operation_id)
     assert adapter.submit.call_count == 2
+
+@pytest.mark.parametrize("matching_fingerprint", [True, False])
+def test_processing_failed_lookup_preserves_reservation(matching_fingerprint):
+    claim = Mock(ingestion_id="test-ingestion")
+    downstream = Mock()
+    downstream.execution_context.return_value = None
+
+    progress = Mock()
+    progress.read_stage.return_value = None
+    progress.record_stage.side_effect = lambda _claim, **fields: {
+        **fields,
+        "revision": fields["expected_revision"] + 1,
+    }
+
+    adapter = Mock()
+    adapter.submit.return_value = None
+    processing = BatchProcessing(
+        downstream=downstream,
+        progress=progress,
+        adapter=adapter,
+    )
+    processing._build_request = Mock(
+        return_value={"ingestion_id": claim.ingestion_id}
+    )
+
+    running = processing.advance(claim)
+    reservation = running["result_reference"]
+    progress.read_stage.return_value = running
+    progress.record_stage.reset_mock()
+    adapter.reset_mock()
+
+    adapter.lookup.side_effect = ProcessingFailed(
+        operation_id=reservation["operation_id"],
+        ingestion_id=claim.ingestion_id,
+        request_fingerprint=(
+            reservation["request_fingerprint"]
+            if matching_fingerprint
+            else "0" * 64
+        ),
+    )
+
+    expected_error = ProcessingFailed if matching_fingerprint else ProgressConflict
+    with pytest.raises(expected_error):
+        processing.advance(claim)
+
+    adapter.lookup.assert_called_once_with(
+        operation_id=reservation["operation_id"]
+    )
+    adapter.submit.assert_not_called()
+
+    if not matching_fingerprint:
+        progress.record_stage.assert_not_called()
+        assert running["status"] == "RUNNING"
+        return
+
+    progress.record_stage.assert_called_once_with(
+        claim,
+        stage="PROCESSING",
+        status="FAILED",
+        update_id=f"processing-failed-{reservation['operation_id']}",
+        expected_revision=running["revision"],
+        result_reference=reservation,
+        error_summary=f"Processing operation {reservation['operation_id']} failed",
+    )
+
+    progress.read_stage.return_value = {
+        **running,
+        "status": "FAILED",
+        "revision": running["revision"] + 1,
+    }
+    progress.record_stage.reset_mock()
+    adapter.reset_mock()
+
+    with pytest.raises(ProgressConflict, match="explicit retry decision"):
+        processing.advance(claim)
+
+    progress.record_stage.assert_not_called()
+    adapter.lookup.assert_not_called()
+    adapter.submit.assert_not_called()

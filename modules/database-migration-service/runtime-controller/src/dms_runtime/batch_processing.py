@@ -11,6 +11,21 @@ from ingestion_registry.ownership import OwnershipClaim
 from ingestion_registry.progress import IngestionProgress, ProgressConflict
 
 
+class ProcessingFailed(RuntimeError):
+    """The component reported a terminal failure for this operation."""
+
+    def __init__(
+        self,
+        *,
+        operation_id: str,
+        ingestion_id: str,
+        request_fingerprint: str,
+    ) -> None:
+        super().__init__(f"Processing operation {operation_id} failed")
+        self.operation_id = operation_id
+        self.ingestion_id = ingestion_id
+        self.request_fingerprint = request_fingerprint
+
 @dataclass(frozen=True)
 class ProcessingCompletion:
     operation_id: str
@@ -127,6 +142,7 @@ class _BatchStage:
         if "execution_context" in request:
             reservation["context_version"] = "1"
 
+        needs_lookup = current is not None
         if current is None:
             current = self._progress.record_stage(
                 claim,
@@ -136,22 +152,48 @@ class _BatchStage:
                 expected_revision=0,
                 result_reference=reservation,
             )
-            completion = None
-        else:
-            if current.get("result_reference") != reservation:
-                raise ProgressConflict(
-                    f"Ingestion {ingestion_id}: {self.stage} reservation "
-                    "does not match the pinned request"
-                )
-
-            completion = self._adapter.lookup(operation_id=operation_id)
-
-        if completion is None:
-            completion = self._adapter.submit(
-                operation_id=operation_id,
-                request_fingerprint=request_fingerprint,
-                request=request,
+        elif current.get("result_reference") != reservation:
+            raise ProgressConflict(
+                f"Ingestion {ingestion_id}: {self.stage} reservation "
+                "does not match the pinned request"
             )
+
+        try:
+            completion = (
+                self._adapter.lookup(operation_id=operation_id)
+                if needs_lookup
+                else None
+            )
+            if completion is None:
+                completion = self._adapter.submit(
+                    operation_id=operation_id,
+                    request_fingerprint=request_fingerprint,
+                    request=request,
+                )
+        except ProcessingFailed as error:
+            if self.stage != "PROCESSING":
+                raise
+
+            if (
+                error.operation_id != operation_id
+                or error.ingestion_id != ingestion_id
+                or error.request_fingerprint != request_fingerprint
+            ):
+                raise ProgressConflict(
+                    f"Ingestion {ingestion_id}: {self.stage} failure "
+                    "does not match the reserved operation"
+                ) from error
+
+            self._progress.record_stage(
+                claim,
+                stage=self.stage,
+                status="FAILED",
+                update_id=f"{self.update_prefix}-failed-{operation_id}",
+                expected_revision=int(current["revision"]),
+                result_reference=reservation,
+                error_summary=str(error),
+            )
+            raise
 
         if completion is None:
             return current

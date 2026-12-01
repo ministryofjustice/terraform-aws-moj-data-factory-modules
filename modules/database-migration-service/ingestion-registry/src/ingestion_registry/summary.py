@@ -110,8 +110,8 @@ class IngestionSummary:
             if stage["status"] == "BLOCKED"
         ]
 
-        if metadata["status"] == "COMPLETED":
-            status = "COMPLETED"
+        if metadata["status"] in {"COMPLETED", "ABANDONED"}:
+            status = metadata["status"]
             ownership_active = False
         elif failed:
             status = "FAILED"
@@ -137,7 +137,7 @@ class IngestionSummary:
             "attempt_count": int(metadata["attempt_count"]),
             "ownership_active": ownership_active,
             "recovery_required": bool(
-                status != "COMPLETED"
+                status not in {"COMPLETED", "ABANDONED"}
                 and owner
                 and (
                     not ownership_active

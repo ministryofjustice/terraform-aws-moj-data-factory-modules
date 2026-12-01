@@ -155,6 +155,119 @@ class IngestionCompletion:
             shutdown_records=records,
         )
 
+    def abandon_failed_processing(
+        self,
+        claim: OwnershipClaim,
+    ) -> dict[str, Any]:
+        """Close an ingestion after its failed Processing stage is recorded."""
+        registry = self.registry
+        partition_key = f"INGESTION#{claim.ingestion_id}"
+
+        existing = registry._read(partition_key, "ABANDONMENT")
+        if existing is not None:
+            return copy.deepcopy(existing)
+
+        ingestion = registry._read(partition_key, "META")
+        if ingestion is None:
+            raise CompletionConflict("Ingestion does not exist")
+
+        stage = self.progress.read_stage(
+            ingestion_id=claim.ingestion_id,
+            stage="PROCESSING",
+        )
+        if stage is None or stage["status"] != "FAILED":
+            raise CompletionConflict(
+                "Abandonment requires a recorded Processing failure"
+            )
+
+        table = TableIdentity(**ingestion["table_identity"])
+        version = int(ingestion["ingestion_version"])
+        revision = int(stage["revision"])
+        now = self.clock()
+        timestamp = datetime.fromtimestamp(now, tz=timezone.utc).isoformat()
+
+        receipt = {
+            "pk": partition_key,
+            "sk": "ABANDONMENT",
+            "record_type": "INGESTION_ABANDONMENT",
+            "ingestion_id": claim.ingestion_id,
+            "ingestion_version": version,
+            "stage": "PROCESSING",
+            "stage_revision": revision,
+            "result_reference": copy.deepcopy(stage["result_reference"]),
+            "error_summary": stage["error_summary"],
+            "execution_id": claim.execution_id,
+            "attempt": claim.attempt,
+            "fencing_token": claim.fencing_token,
+            "abandoned_at": timestamp,
+        }
+
+        ownership_guard, metadata_guard = self.progress._guards(claim, now)
+        metadata_update = dict(metadata_guard["ConditionCheck"])
+        metadata_update["UpdateExpression"] = (
+            "SET #status = :abandoned, abandoned_at = :now, updated_at = :now"
+        )
+        metadata_update["ExpressionAttributeValues"] = {
+            **metadata_update["ExpressionAttributeValues"],
+            **registry._encode({":abandoned": "ABANDONED", ":now": timestamp}),
+        }
+
+        actions = [
+            ownership_guard,
+            {"Update": metadata_update},
+            {
+                "ConditionCheck": {
+                    "TableName": registry.table_name,
+                    "Key": registry._encode(
+                        {"pk": partition_key, "sk": "STAGE#PROCESSING"}
+                    ),
+                    "ConditionExpression": (
+                        "#status = :failed AND #revision = :revision"
+                    ),
+                    "ExpressionAttributeNames": {
+                        "#status": "status",
+                        "#revision": "revision",
+                    },
+                    "ExpressionAttributeValues": registry._encode(
+                        {":failed": "FAILED", ":revision": revision}
+                    ),
+                }
+            },
+            {
+                "Update": {
+                    "TableName": registry.table_name,
+                    "Key": registry._encode(
+                        {"pk": table.partition_key, "sk": "HEAD"}
+                    ),
+                    "UpdateExpression": (
+                        "SET updated_at = :now REMOVE active_ingestion_id"
+                    ),
+                    "ConditionExpression": (
+                        "active_ingestion_id = :ingestion "
+                        "AND latest_version = :version"
+                    ),
+                    "ExpressionAttributeValues": registry._encode(
+                        {
+                            ":now": timestamp,
+                            ":ingestion": claim.ingestion_id,
+                            ":version": version,
+                        }
+                    ),
+                }
+            },
+            registry._put_new(receipt),
+        ]
+
+        try:
+            self.progress._commit(actions)
+        except ProgressConflict:
+            existing = registry._read(partition_key, "ABANDONMENT")
+            if existing is None:
+                raise
+            return copy.deepcopy(existing)
+
+        return copy.deepcopy(receipt)
+
     def _complete(
         self,
         claim: OwnershipClaim,
