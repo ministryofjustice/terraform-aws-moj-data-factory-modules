@@ -2,17 +2,12 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from dms_runtime.batch_processing import ProcessingCompletion
+from dms_runtime.batch_processing import ProcessingCompletion, ProcessingFailed
 from ingestion_registry.references import S3ObjectReference
 
 
 class ProcessingProtocolError(ValueError):
     """The component response cannot be used as Processing evidence."""
-
-
-class ProcessingFailed(RuntimeError):
-    """The component reported a terminal failure for this operation."""
-
 
 class BatchProcessingAdapter:
     """Translate batch Processing requests and results for a bound component."""
@@ -115,7 +110,11 @@ class BatchProcessingAdapter:
             return None
 
         if status == "FAILED":
-            raise ProcessingFailed(f"Processing operation {operation_id} failed")
+            raise ProcessingFailed(
+                operation_id=operation_id,
+                ingestion_id=ingestion_id,
+                request_fingerprint=fingerprint,
+            )
 
         try:
             result = S3ObjectReference(**response["result"])

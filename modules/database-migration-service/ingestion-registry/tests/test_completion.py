@@ -614,3 +614,121 @@ def test_lost_completion_response_is_recovered_by_retry(
         f"INGESTION#{admitted.ingestion_id}",
         "META",
     )["status"] == "COMPLETED"
+
+def record_processing_for_abandonment(progress, claim):
+    return progress.record_stage(
+        claim,
+        stage="PROCESSING",
+        status="RUNNING",
+        update_id="processing-reserved",
+        expected_revision=0,
+        result_reference={
+            "kind": "processing-operation",
+            "operation_id": "a" * 64,
+            "request_fingerprint": "b" * 64,
+        },
+    )
+
+
+def record_failed_processing_for_abandonment(progress, claim, running):
+    return progress.record_stage(
+        claim,
+        stage="PROCESSING",
+        status="FAILED",
+        update_id="processing-failed",
+        expected_revision=int(running["revision"]),
+        result_reference=running["result_reference"],
+        error_summary="Worker rejected the pinned input",
+    )
+
+
+def test_abandon_failed_processing_releases_head_and_preserves_evidence(
+    binding_setup,
+):
+    registry, ownership, admitted, clock, claim, bindings, binding = binding_setup
+    bindings.pin(claim, binding)
+    progress = IngestionProgress(registry, clock=lambda: clock["now"])
+    completion = IngestionCompletion(progress, clock=lambda: clock["now"])
+    partition_key = f"INGESTION#{admitted.ingestion_id}"
+
+    progress.record_stage(
+        claim,
+        stage="HISTORY_BASELINE",
+        status="SUCCEEDED",
+        update_id="history-baseline-succeeded",
+        expected_revision=0,
+        result_reference={"kind": "raw-history-commit", "commit_id": "commit-one"},
+    )
+    history_before = registry._read(partition_key, "STAGE#HISTORY_BASELINE")
+
+    running = record_processing_for_abandonment(progress, claim)
+    failed = record_failed_processing_for_abandonment(progress, claim, running)
+
+    receipt = completion.abandon_failed_processing(claim)
+
+    ingestion = registry._read(partition_key, "META")
+    table = TableIdentity(**ingestion["table_identity"])
+    head = registry._read(table.partition_key, "HEAD")
+
+    assert ingestion["status"] == "ABANDONED"
+    assert "active_ingestion_id" not in head
+    assert int(head["latest_version"]) == int(ingestion["ingestion_version"])
+    assert receipt["stage_revision"] == int(failed["revision"])
+    assert receipt["result_reference"] == running["result_reference"]
+    assert receipt["error_summary"] == failed["error_summary"]
+    assert completion.abandon_failed_processing(claim) == receipt
+    assert registry._read(partition_key, "STAGE#PROCESSING") == failed
+    assert registry._read(partition_key, "STAGE#HISTORY_BASELINE") == history_before
+    assert registry._read(partition_key, "COMPLETION") is None
+
+    with pytest.raises(OwnershipUnavailable):
+        ownership.claim(
+            ingestion_id=admitted.ingestion_id,
+            execution_id="another-execution",
+        )
+
+    next_ingestion = registry.admit(
+        NewIngestionRequest(
+            request_id="reingestion-after-abandonment",
+            operation="REINGESTION",
+            table=table,
+            configuration_revision=ingestion["configuration_revision"],
+            artifact_revision=ingestion["artifact_revision"],
+            extraction_generation="generation-two",
+        )
+    )
+    next_head = registry._read(table.partition_key, "HEAD")
+    assert next_head["active_ingestion_id"] == next_ingestion.ingestion_id
+    assert int(next_head["latest_version"]) == int(head["latest_version"]) + 1
+
+    assert completion.abandon_failed_processing(claim) == receipt
+    assert registry._read(table.partition_key, "HEAD") == next_head
+
+
+@pytest.mark.parametrize("failed_stage", [False, True], ids=["running", "stale-claim"])
+def test_abandonment_rejection_preserves_head(binding_setup, failed_stage):
+    registry, _, admitted, clock, claim, bindings, binding = binding_setup
+    bindings.pin(claim, binding)
+    progress = IngestionProgress(registry, clock=lambda: clock["now"])
+    completion = IngestionCompletion(progress, clock=lambda: clock["now"])
+    partition_key = f"INGESTION#{admitted.ingestion_id}"
+
+    running = record_processing_for_abandonment(progress, claim)
+    if failed_stage:
+        record_failed_processing_for_abandonment(progress, claim, running)
+        attempted_claim = replace(claim, fencing_token=claim.fencing_token + 1)
+        expected_error = OwnershipLost
+    else:
+        attempted_claim = claim
+        expected_error = CompletionConflict
+
+    metadata_before = registry._read(partition_key, "META")
+    table = TableIdentity(**metadata_before["table_identity"])
+    head_before = registry._read(table.partition_key, "HEAD")
+
+    with pytest.raises(expected_error):
+        completion.abandon_failed_processing(attempted_claim)
+
+    assert registry._read(partition_key, "ABANDONMENT") is None
+    assert registry._read(partition_key, "META") == metadata_before
+    assert registry._read(table.partition_key, "HEAD") == head_before
