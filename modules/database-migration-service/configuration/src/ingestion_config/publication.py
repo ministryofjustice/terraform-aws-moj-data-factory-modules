@@ -7,6 +7,7 @@ from ingestion_config.deployment_bundle import build_deployment_bundle
 from ingestion_config.json_documents import MAX_JSON_BYTES
 from ingestion_config.loader import ConfigurationError
 from ingestion_config.published_documents import DocumentReference
+from ingestion_config.component_bindings import PROFILE_FIELDS
 
 
 def publish_deployments(
@@ -16,6 +17,7 @@ def publish_deployments(
     account_id,
     bucket_name,
     kms_key_arn,
+    component_targets=None,
 ):
     if not re.fullmatch(r"[0-9]{12}", account_id):
         raise ConfigurationError(
@@ -44,6 +46,17 @@ def publish_deployments(
         account_id=account_id,
     )
 
+    if component_targets is None:
+        component_targets = {}
+
+    if (
+        not isinstance(component_targets, dict)
+        or component_targets.keys() - bundle["services"].keys()
+    ):
+        raise ConfigurationError(
+            "Component targets must be keyed by deployment output name"
+        )
+
     pending = []
 
     for name, service in sorted(bundle["services"].items()):
@@ -58,8 +71,21 @@ def publish_deployments(
             "artifact",
             "manifest",
         )
-        for kind in kinds:
-            raw = canonical_json(service[kind]).encode("utf-8")
+        documents = {kind: service[kind] for kind in kinds}
+
+        if name in component_targets:
+            documents["component-catalogs"] = _component_catalog(
+                service["artifact"],
+                component_targets[name],
+                account_id=account_id,
+            )
+
+        for kind, document in documents.items():
+            raw = canonical_json(document).encode("utf-8")
+            if kind == "component-catalogs" and len(raw) > 256 * 1024:
+                raise ConfigurationError(
+                    "Component catalog must not exceed 256 KiB"
+                )
 
             if len(raw) > MAX_JSON_BYTES:
                 raise ConfigurationError(
@@ -175,6 +201,64 @@ def publish_deployments(
         "account_id": account_id,
         "region": bundle["region"],
         "services": references,
+    }
+
+def _component_catalog(artifact, targets, *, account_id):
+    runtime = artifact["runtime_configuration"]
+    region = runtime["region"]
+    qualified_arn = re.compile(
+        rf"arn:aws:lambda:{re.escape(region)}:{account_id}:"
+        r"function:[A-Za-z0-9_-]{1,64}:[1-9][0-9]*"
+    )
+
+    if (
+        not isinstance(targets, dict)
+        or not targets
+        or targets.keys() - PROFILE_FIELDS.keys()
+    ):
+        raise ConfigurationError(
+            "Expected supported components in component targets"
+        )
+
+    for component, profiles in targets.items():
+        field = PROFILE_FIELDS[component]
+        configured_profiles = {
+            table[field]
+            for group in runtime["task_groups"].values()
+            for table in group["tables"]
+            if table.get(field) is not None
+        }
+
+        if (
+            not isinstance(profiles, dict)
+            or not profiles
+            or profiles.keys() - configured_profiles
+        ):
+            raise ConfigurationError(
+                f"{component} targets must use configured profiles"
+            )
+
+        for target in profiles.values():
+            if (
+                not isinstance(target, dict)
+                or set(target) != {"kind", "arn"}
+                or target["kind"] != "lambda"
+                or not isinstance(target["arn"], str)
+                or not qualified_arn.fullmatch(target["arn"])
+            ):
+                raise ConfigurationError(
+                    f"{component} target must be a published Lambda version "
+                    "in the deployment account and region"
+                )
+
+    return {
+        "catalog_version": 1,
+        "environment": runtime["environment"],
+        "account_id": account_id,
+        "region": region,
+        "configuration_revision": artifact["configuration_revision"],
+        "artifact_revision": artifact["artifact_revision"],
+        "components": targets,
     }
 
 
