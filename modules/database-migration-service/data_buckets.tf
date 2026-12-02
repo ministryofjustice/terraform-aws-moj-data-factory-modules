@@ -44,6 +44,29 @@ resource "aws_s3_bucket_versioning" "lambda" {
   }
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "lambda" {
+  bucket = aws_s3_bucket.lambda.id
+  depends_on = [aws_s3_bucket_versioning.lambda]
+
+    rule {
+    id     = "manage-noncurrent-versions"
+    status = "Enabled"
+
+    # Optional: Move non-current versions to cheaper storage first
+    noncurrent_version_transition {
+      noncurrent_days = 30
+      storage_class   = "STANDARD_IA"
+    }
+
+    # Permanently delete non-current versions after a set number of days
+    noncurrent_version_expiration {
+      noncurrent_days           = 90
+      newer_noncurrent_versions = 3 # Optional: keep at least the 3 most recent previous versions
+    }
+  }
+  
+}
+
 
 # S3 bucket - Landing
 #trivy:ignore:AVD-AWS-0089 No logging required
@@ -80,8 +103,30 @@ resource "aws_s3_bucket_public_access_block" "landing" {
 resource "aws_s3_bucket_versioning" "landing" {
   bucket = aws_s3_bucket.landing.id
   versioning_configuration {
-    status = "Disabled"
+    status = "Enabled"
   }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "landing" {
+  bucket = aws_s3_bucket.landing.id
+  depends_on = [aws_s3_bucket_versioning.landing]
+
+    rule {
+    id     = "manage-noncurrent-versions"
+    status = "Enabled"
+
+    # Optional: Move non-current versions to cheaper storage first
+    noncurrent_version_transition {
+      noncurrent_days = 30
+      storage_class   = "STANDARD_IA"
+    }
+
+    # Permanently delete non-current versions after a set number of days
+    noncurrent_version_expiration {
+      noncurrent_days           = 90
+      newer_noncurrent_versions = 3 # Optional: keep at least the 3 most recent previous versions
+    }
+  } 
 }
 
 #trivy:ignore:AVD-AWS-0132 Uses AES256 encryption
@@ -155,8 +200,30 @@ resource "aws_s3_bucket_versioning" "raw_history" {
   count  = length(var.output_bucket) > 0 ? 0 : 1
   bucket = aws_s3_bucket.raw_history[0].id
   versioning_configuration {
-    status = "Disabled"
+    status = "Enabled"
   }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "raw_history" {
+  bucket = aws_s3_bucket.raw_history.id
+  depends_on = [aws_s3_bucket_versioning.raw_history]
+
+    rule {
+    id     = "manage-noncurrent-versions"
+    status = "Enabled"
+
+    # Optional: Move non-current versions to cheaper storage first
+    noncurrent_version_transition {
+      noncurrent_days = 30
+      storage_class   = "STANDARD_IA"
+    }
+
+    # Permanently delete non-current versions after a set number of days
+    noncurrent_version_expiration {
+      noncurrent_days           = 90
+      newer_noncurrent_versions = 3 # Optional: keep at least the 3 most recent previous versions
+    }
+  } 
 }
 
 #trivy:ignore:AVD-AWS-0132 Uses AES256 encryption
@@ -206,8 +273,30 @@ resource "aws_s3_bucket_public_access_block" "invalid" {
 resource "aws_s3_bucket_versioning" "invalid" {
   bucket = aws_s3_bucket.invalid.id
   versioning_configuration {
-    status = "Disabled"
+    status = "Enabled"
   }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "invalid" {
+  bucket = aws_s3_bucket.invalid.id
+  depends_on = [aws_s3_bucket_versioning.invalid]
+
+    rule {
+    id     = "manage-noncurrent-versions"
+    status = "Enabled"
+
+    # Optional: Move non-current versions to cheaper storage first
+    noncurrent_version_transition {
+      noncurrent_days = 30
+      storage_class   = "STANDARD_IA"
+    }
+
+    # Permanently delete non-current versions after a set number of days
+    noncurrent_version_expiration {
+      noncurrent_days           = 90
+      newer_noncurrent_versions = 3 # Optional: keep at least the 3 most recent previous versions
+    }
+  } 
 }
 
 #trivy:ignore:AVD-AWS-0132 Uses AES256 encryption
