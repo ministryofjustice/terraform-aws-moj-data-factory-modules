@@ -9,7 +9,7 @@ from ingestion_registry.references import S3ObjectReference
 
 
 MAX_PAYLOAD_BYTES = 256 * 1024
-COMPONENTS = frozenset({"processing", "raw_history"})
+COMPONENTS = frozenset({"processing", "raw_history", "publication"})
 
 
 class ComponentTargetUnavailable(RuntimeError):
@@ -79,7 +79,7 @@ def read_component_targets(environment, *, context):
         or set(targets) - COMPONENTS
     ):
         raise ValueError(
-            "Configure processing and/or raw_history component targets"
+            "Configure processing, raw_history or publication component targets"
         )
 
     if environment.get("BATCH_CONTEXT_VERSION") != "1":
@@ -175,7 +175,7 @@ class _LambdaInvocation:
         return result
 
 
-class LambdaRawHistoryAdapter:
+class _LambdaCommitAdapter:
     def __init__(self, invoke):
         self.invoke = invoke
 
@@ -188,7 +188,7 @@ class LambdaRawHistoryAdapter:
     ):
         response = self.invoke({
             "request_version": 1,
-            "action": "submit_raw_history",
+            "action": f"submit_{self.component}",
             "operation_id": operation_id,
             "request_fingerprint": request_fingerprint,
             "request": dict(request),
@@ -204,7 +204,7 @@ class LambdaRawHistoryAdapter:
     def lookup(self, *, operation_id):
         response = self.invoke({
             "request_version": 1,
-            "action": "lookup_raw_history",
+            "action": f"lookup_{self.component}",
             "operation_id": operation_id,
         })
 
@@ -213,8 +213,8 @@ class LambdaRawHistoryAdapter:
             operation_id=operation_id,
         )
 
-    @staticmethod
     def _read(
+        self,
         response,
         *,
         operation_id,
@@ -228,7 +228,7 @@ class LambdaRawHistoryAdapter:
             or response.get("operation_id") != operation_id
         ):
             raise ComponentProtocolError(
-                "Raw History response identity is invalid"
+                f"{self.label} response identity is invalid"
             )
 
         status = response.get("status")
@@ -258,7 +258,7 @@ class LambdaRawHistoryAdapter:
             )
         ):
             raise ComponentProtocolError(
-                "Raw History response differs from the operation"
+                f"{self.label} response differs from the operation"
             )
 
         if status in {"ACCEPTED", "RUNNING"}:
@@ -266,17 +266,32 @@ class LambdaRawHistoryAdapter:
 
         if status == "FAILED":
             raise ComponentFailed(
-                f"Raw History failed for ingestion {actual_id}, "
+                f"{self.label} failed for ingestion {actual_id}, "
                 f"operation {operation_id}"
             )
 
         if status != "SUCCEEDED":
             raise ComponentProtocolError(
-                "Unsupported Raw History response status"
+                f"Unsupported {self.label} response status"
             )
 
         reference = response.get("result_reference")
+        self._validate_reference(reference)
 
+        return ProcessingCompletion(
+            operation_id=operation_id,
+            ingestion_id=actual_id,
+            request_fingerprint=actual_fingerprint,
+            result_reference=dict(reference),
+        )
+
+
+class LambdaRawHistoryAdapter(_LambdaCommitAdapter):
+    component = "raw_history"
+    label = "Raw History"
+
+    @staticmethod
+    def _validate_reference(reference):
         if (
             not isinstance(reference, dict)
             or reference.get("kind") != "raw-history-commit"
@@ -318,12 +333,33 @@ class LambdaRawHistoryAdapter:
                 "Raw History commit identity is invalid"
             )
 
-        return ProcessingCompletion(
-            operation_id=operation_id,
-            ingestion_id=actual_id,
-            request_fingerprint=actual_fingerprint,
-            result_reference=dict(reference),
-        )
+
+class LambdaPublicationAdapter(_LambdaCommitAdapter):
+    component = "publication"
+    label = "Publication"
+
+    @staticmethod
+    def _validate_reference(reference):
+        if (
+            not isinstance(reference, dict)
+            or reference.get("kind") != "publication-result"
+            or any(
+                not isinstance(reference.get(field), str)
+                or not reference[field].strip()
+                for field in (
+                    "glue_database",
+                    "glue_table",
+                    "history_location",
+                    "history_commit_id",
+                )
+            )
+            or not re.fullmatch(r"[0-9a-f]{64}", reference["history_commit_id"])
+            or not reference["history_location"].startswith("s3://")
+            or not reference["history_location"].endswith("/")
+        ):
+            raise ComponentProtocolError(
+                "Publication requires durable Glue and History evidence"
+            )
 
 
 def build_component_factories(*, client, targets, context):
@@ -355,10 +391,12 @@ def build_component_factories(*, client, targets, context):
 
             invoke = _LambdaInvocation(client, target["arn"])
 
-            if component == "processing":
-                return BatchProcessingAdapter(invoke)
-
-            return LambdaRawHistoryAdapter(invoke)
+            adapter_types = {
+                "processing": BatchProcessingAdapter,
+                "raw_history": LambdaRawHistoryAdapter,
+                "publication": LambdaPublicationAdapter,
+            }
+            return adapter_types[component](invoke)
 
         return factory
 

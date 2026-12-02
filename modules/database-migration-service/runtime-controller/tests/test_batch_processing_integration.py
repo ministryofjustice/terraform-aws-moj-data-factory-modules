@@ -301,9 +301,12 @@ def test_raw_history_commits_while_processing_is_running(processing_setup):
     processing_adapter.submit.assert_called_once()
     history_adapter.submit.assert_called_once()
 
-
+@pytest.mark.parametrize(
+    "mismatched_field",
+    [None, "history_commit_id", "history_location"],
+)
 def test_publication_waits_for_processing_and_recovers_lost_response(
-    processing_setup,
+    processing_setup, mismatched_field,
 ):
     (
         _,
@@ -392,6 +395,8 @@ def test_publication_waits_for_processing_and_recovers_lost_response(
                 "kind": "publication-result",
                 "glue_database": "example_history",
                 "glue_table": "example_v1",
+                "history_commit_id": request["history_commit_id"],
+                "history_location": request["history_location"],
             },
         )
         raise TimeoutError("Publication completed but its response was lost")
@@ -410,6 +415,35 @@ def test_publication_waits_for_processing_and_recovers_lost_response(
     )
     assert pending["status"] == "RUNNING"
     operation_id = pending["result_reference"]["operation_id"]
+
+    if mismatched_field is not None:
+        completion = completions[operation_id]
+        wrong_value = {
+            "history_commit_id": "e" * 64,
+            "history_location": "s3://example-history/history/version=999/",
+        }[mismatched_field]
+        completions[operation_id] = ProcessingCompletion(
+            operation_id=completion.operation_id,
+            ingestion_id=completion.ingestion_id,
+            request_fingerprint=completion.request_fingerprint,
+            result_reference={
+                **completion.result_reference,
+                mismatched_field: wrong_value,
+            },
+        )
+
+        with pytest.raises(ProgressConflict, match=mismatched_field):
+            publication.advance(claim)
+
+        assert progress.read_stage(
+            ingestion_id=claim.ingestion_id,
+            stage="PUBLICATION",
+        ) == pending
+        publication_adapter.lookup.assert_called_once_with(
+            operation_id=operation_id
+        )
+        publication_adapter.submit.assert_called_once()
+        return
 
     result = publication.advance(claim)
 

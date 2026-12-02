@@ -322,6 +322,18 @@ class BatchPublication(_BatchStage):
             },
         }
 
+    def _validate_result(
+        self,
+        request: Mapping[str, Any],
+        reference: Mapping[str, str],
+    ) -> None:
+        for field in ("history_commit_id", "history_location"):
+            if reference.get(field) != request[field]:
+                raise ProgressConflict(
+                    f"Ingestion {request['ingestion_id']}: PUBLICATION "
+                    f"completion {field} differs from the pinned request"
+                )
+
 
 class BatchReconciliation(_BatchStage):
     stage = "RECONCILIATION"
