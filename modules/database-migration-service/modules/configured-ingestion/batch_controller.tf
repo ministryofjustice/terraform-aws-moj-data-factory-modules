@@ -26,15 +26,22 @@ module "batch_controller" {
 
   published_documents = var.runtime_settings[each.key].published_documents
 
-  component_targets = {
-    processing = distinct(concat(
-      [module.processing[each.key].qualified_function_arn],
-      [
-        for version in sort(tolist(lookup(var.retained_processing_receiver_versions, each.key, toset([])))) :
-        replace(module.processing[each.key].qualified_function_arn, "/:[0-9]+$/", ":${version}")
-      ]
-    ))
-  }
+  component_targets = merge(
+    {
+      processing = distinct(concat(
+        [module.processing[each.key].qualified_function_arn],
+        [
+          for version in sort(tolist(lookup(var.retained_processing_receiver_versions, each.key, toset([])))) :
+          replace(module.processing[each.key].qualified_function_arn, "/:[0-9]+$/", ":${version}")
+        ]
+      ))
+    },
+    {
+      for service, runtime in module.raw_history :
+      "raw_history" => [runtime.qualified_function_arn]
+      if service == each.key
+    },
+  )
 
   log_retention_days = var.log_retention_days
   tags               = var.tags

@@ -3,17 +3,15 @@ from pathlib import Path
 from typing import Any
 
 from ingestion_config.deployment import load_deployment
-from ingestion_config.loader import ConfigurationError
-from ingestion_config.json_documents import load_json_object
-from ingestion_config.manifest_builder import (
-    build_deployment_manifest,
-)
-from ingestion_config.resolver import resolve_table_binding
 from ingestion_config.deployment_bundle import build_deployment_bundle
 from ingestion_config.deployment_inputs import build_deployment_inputs
-from ingestion_config.runtime_package import verify_runtime_package_with_aws
-from ingestion_config.publication import publish_deployments_with_aws
 from ingestion_config.deployment_publication import finalize_deployment_with_aws
+from ingestion_config.json_documents import load_json_object
+from ingestion_config.loader import ConfigurationError
+from ingestion_config.manifest_builder import build_deployment_manifest
+from ingestion_config.publication import publish_deployments_with_aws
+from ingestion_config.resolver import resolve_table_binding
+from ingestion_config.runtime_package import verify_runtime_package_with_aws
 
 
 def add_deployment_commands(commands: Any) -> None:
@@ -25,6 +23,11 @@ def add_deployment_commands(commands: Any) -> None:
         "--deployments",
         type=Path,
         required=True,
+    )
+    finalize.add_argument(
+        "--component-targets",
+        type=Path,
+        help="JSON file containing component targets keyed by deployment output name",
     )
     finalize.add_argument(
         "--account-id",
@@ -202,6 +205,11 @@ def run_deployment_command(
             bucket_name=args.bucket_name,
             kms_key_arn=args.kms_key_arn,
             registry_table_arn=args.registry_table_arn,
+            **(
+                {"component_targets": load_json_object(args.component_targets)}
+                if args.component_targets is not None
+                else {}
+            ),
         )
     if args.command == "publish-deployment-documents":
         return publish_deployments_with_aws(

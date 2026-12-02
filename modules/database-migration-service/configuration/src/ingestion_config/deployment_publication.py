@@ -13,6 +13,7 @@ def finalize_deployment(
     account_id,
     bucket_name,
     kms_key_arn,
+    component_targets=None,
 ):
     bundle = build_deployment_bundle(
         deployments,
@@ -25,9 +26,9 @@ def finalize_deployment(
         account_id=account_id,
         bucket_name=bucket_name,
         kms_key_arn=kms_key_arn,
+        component_targets=component_targets,
     )
 
-    # Publication returns only after every document has been read back and verified
     registered = {}
 
     for name, service in sorted(bundle["services"].items()):
@@ -53,13 +54,22 @@ def finalize_deployment(
             ),
         )
 
-    return {
+    receipt = {
         "receipt_version": 1,
         "environment": bundle["environment"],
         "account_id": account_id,
         "region": bundle["region"],
         "services": registered,
     }
+
+    if component_targets:
+        receipt["component_catalogs"] = {
+            name: references["component-catalogs"]
+            for name, references in publication["services"].items()
+            if "component-catalogs" in references
+        }
+
+    return receipt
 
 
 def finalize_deployment_with_aws(
@@ -69,6 +79,7 @@ def finalize_deployment_with_aws(
     bucket_name,
     kms_key_arn,
     registry_table_arn,
+    component_targets=None,
 ):
     if not re.fullmatch(r"[0-9]{12}", account_id):
         raise ConfigurationError(
@@ -91,7 +102,6 @@ def finalize_deployment_with_aws(
             "Invalid Registry table ARN"
         )
 
-    # Reject invalid deployment outputs before accessing AWS
     build_deployment_bundle(
         deployments,
         account_id=account_id,
@@ -167,6 +177,7 @@ def finalize_deployment_with_aws(
             account_id=account_id,
             bucket_name=bucket_name,
             kms_key_arn=kms_key_arn,
+            component_targets=component_targets,
         )
 
     except DeploymentConflict as error:

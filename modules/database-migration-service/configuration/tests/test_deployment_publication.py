@@ -9,7 +9,7 @@ from test_deployment_bundle import deployments
 from test_publication import ACCOUNT, BUCKET, KEY, FakeS3
 
 
-def finalize(deployments, client, catalog):
+def finalize(deployments, client, catalog, **options):
     return finalize_deployment(
         deployments,
         s3_client=client,
@@ -17,8 +17,8 @@ def finalize(deployments, client, catalog):
         account_id=ACCOUNT,
         bucket_name=BUCKET,
         kms_key_arn=KEY,
+        **options,
     )
-
 
 def test_verifies_all_documents_before_registering(deployments):
     client = FakeS3()
@@ -104,6 +104,55 @@ def test_modified_artifact_is_rejected_before_aws_writes(
 
     with pytest.raises(ConfigurationError):
         finalize(deployments, client, catalog)
+
+    assert client.attempts == 0
+    catalog.register.assert_not_called()
+
+def test_publishes_and_reuses_versioned_component_catalog(deployments):
+    name = "sandbox-postgres"
+    artifact = deployments[name]["compiled_artifact"]
+    groups = artifact["runtime_configuration"]["task_groups"]
+    profile = next(iter(groups.values()))["tables"][0]["history_profile"]
+    targets = {
+        name: {
+            "raw_history": {
+                profile: {
+                    "kind": "lambda",
+                    "arn": (
+                        f"arn:aws:lambda:eu-west-2:{ACCOUNT}:"
+                        "function:raw-history:7"
+                    ),
+                }
+            }
+        }
+    }
+    client = FakeS3()
+    catalog = Mock()
+
+    receipt = finalize(deployments, client, catalog, component_targets=targets)
+    references = receipt["component_catalogs"]
+
+    assert set(references) == {name}
+    reference = references[name]
+    key = reference["object_key"]
+
+    assert key.startswith(f"services/{name}/component-catalogs/")
+    assert len(client.objects) == 5
+    assert client.objects[key]["VersionId"] == reference["version_id"]
+    assert all(body.closed for body in client.bodies)
+
+    retry = finalize(deployments, client, catalog, component_targets=targets)
+
+    assert retry["component_catalogs"] == references
+    assert len(client.objects) == 5
+
+
+def test_rejects_unknown_component_deployment_before_writing(deployments):
+    client = FakeS3()
+    catalog = Mock()
+
+    with pytest.raises(ConfigurationError, match="keyed by deployment"):
+        finalize(deployments, client, catalog, component_targets={"unknown": {}})
 
     assert client.attempts == 0
     catalog.register.assert_not_called()
