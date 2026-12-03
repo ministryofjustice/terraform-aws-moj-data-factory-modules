@@ -158,13 +158,18 @@ class PublicationTarget:
             )
 
         document = self._read_history_commit(history)
+        committed_table = document.get("table")
         output = document.get("output")
         if (
             type(document.get("evidence_version")) is not int
             or document["evidence_version"] != 1
             or document.get("operation_id") != history_operation_id
             or document.get("ingestion_id") != ingestion_id
-            or document.get("table") != expected_table
+            or not isinstance(committed_table, dict)
+            or any(
+                committed_table.get(field) != value
+                for field, value in expected_table.items()
+            )
             or document.get("contract") != pinned_contract
             or not isinstance(output, dict)
             or any(
