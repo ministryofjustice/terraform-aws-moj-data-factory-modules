@@ -39,6 +39,25 @@ variable "publication_runtimes" {
   }
 }
 
+variable "retained_publication_receiver_versions" {
+  description = "Additional numbered Publication Lambda versions that the batch controller may invoke, keyed by source service."
+  type        = map(set(string))
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition = alltrue(flatten([
+      for service, versions in var.retained_publication_receiver_versions : [
+        contains(keys(var.publication_runtimes), service),
+        alltrue([
+          for version in versions : can(regex("^[1-9][0-9]*$", version))
+        ]),
+      ]
+    ]))
+    error_message = "Retained Publication receivers must belong to a configured Publication service and use positive numeric Lambda versions."
+  }
+}
+
 locals {
   publication_history_tables = {
     for service, settings in var.publication_runtimes :

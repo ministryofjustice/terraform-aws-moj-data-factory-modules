@@ -110,6 +110,8 @@ class GluePublicationCatalogue:
             )
             or actual_serde.get("SerializationLibrary")
             != expected["SerdeInfo"]["SerializationLibrary"]
+            or (actual_serde.get("Parameters") or {})
+            != expected["SerdeInfo"]["Parameters"]
         ):
             raise DownstreamCommitConflict(
                 "Existing Glue table differs from its Publication registration"
@@ -144,6 +146,7 @@ class GluePublicationCatalogue:
             "SerdeInfo": {
                 "SerializationLibrary": (
                     "org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe"
-                )
+                ),
+                "Parameters": {"parquet.column.index.access": "false"},
             },
         }

@@ -330,6 +330,9 @@ run "processing_exposes_the_published_receiver_for_one_service" {
     raw_history_runtimes = jsondecode(
       file("tests/fixtures/raw-history-runtimes.json")
     )
+    retained_publication_receiver_versions = {
+      sandbox-postgres = ["6", "7"]
+    }
 
     publication_runtimes = {
       sandbox-postgres = {
@@ -419,5 +422,16 @@ run "processing_exposes_the_published_receiver_for_one_service" {
   assert {
     condition     = toset(keys(output.batch_controllers)) == toset(["sandbox-postgres"])
     error_message = "Only sandbox-postgres should expose a batch controller."
+  }
+
+  assert {
+    condition = (
+      tolist(module.batch_controller["sandbox-postgres"].component_targets["publication"]) ==
+      tolist([
+        "arn:aws:lambda:eu-west-2:111122223333:function:sandbox-sandbox-postgres-publication:7",
+        "arn:aws:lambda:eu-west-2:111122223333:function:sandbox-sandbox-postgres-publication:6",
+      ])
+    )
+    error_message = "The controller must allow the current and retained Publication receivers exactly once."
   }
 }

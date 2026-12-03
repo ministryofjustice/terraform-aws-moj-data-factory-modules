@@ -42,6 +42,16 @@ def _column_type(spec, actual):
         if pa.types.is_timestamp(actual) and actual.unit in {"ms", "us"}:
             return "timestamp"
         return None
+    if base == "long" and logical == "local-timestamp-micros":
+        if (
+            pa.types.is_timestamp(actual)
+            and actual.unit == "us"
+            and actual.tz is None
+        ):
+            return "timestamp"
+        return None
+    if base == "string" and logical == "uuid":
+        return "string" if pa.types.is_string(actual) else None
     if base in {"bytes", "fixed"} and logical == "decimal":
         precision = spec["precision"]
         scale = spec.get("scale", 0)

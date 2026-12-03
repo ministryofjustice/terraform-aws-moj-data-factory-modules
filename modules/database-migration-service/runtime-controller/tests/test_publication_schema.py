@@ -57,3 +57,48 @@ def test_rejects_incompatible_archived_schemas(schemas, message):
             contract({"name": "id", "type": "long"}),
             schemas,
         )
+
+@pytest.mark.parametrize(
+    ("avro_type", "arrow_type", "expected"),
+    [
+        (
+            {"type": "long", "logicalType": "local-timestamp-micros"},
+            pa.timestamp("us"),
+            "timestamp",
+        ),
+        (
+            {"type": "long", "logicalType": "local-timestamp-micros"},
+            pa.timestamp("us", tz="UTC"),
+            None,
+        ),
+        (
+            {"type": "long", "logicalType": "local-timestamp-micros"},
+            pa.timestamp("ms"),
+            None,
+        ),
+        (
+            {"type": "string", "logicalType": "uuid"},
+            pa.string(),
+            "string",
+        ),
+        (
+            {"type": "string", "logicalType": "uuid"},
+            pa.binary(),
+            None,
+        ),
+    ],
+)
+def test_publication_checks_local_timestamp_and_uuid_types(
+    avro_type, arrow_type, expected
+):
+    avro = contract({"name": "value", "type": avro_type})
+    schemas = [pa.schema([("value", arrow_type)])]
+
+    if expected is None:
+        with pytest.raises(DownstreamCommitConflict, match="differs from the contract"):
+            resolve_publication_columns(avro, schemas)
+        return
+
+    assert resolve_publication_columns(avro, schemas) == [
+        {"Name": "value", "Type": expected}
+    ]

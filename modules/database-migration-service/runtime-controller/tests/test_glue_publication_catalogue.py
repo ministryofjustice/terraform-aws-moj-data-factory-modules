@@ -120,7 +120,6 @@ def test_publication_lookup_recovers_after_lost_create_response(
         database=registration.database,
         table=registration.table,
     )
-    # The PublicationTarget tests separately cover S3 evidence validation.
     monkeypatch.setattr(target, "_registration", lambda *_: registration)
 
     request = {
@@ -163,3 +162,18 @@ def test_rejects_table_with_changed_storage_location(
 def test_rejects_target_outside_configured_table(catalogue):
     with pytest.raises(DownstreamCommitConflict, match="outside"):
         catalogue.read(database="publication_dev", table="another_table")
+
+def test_rejects_table_with_changed_parquet_column_access(
+    glue, catalogue, registration
+):
+    catalogue.create(registration)
+    serde = glue.table["StorageDescriptor"]["SerdeInfo"]
+    assert serde["Parameters"]["parquet.column.index.access"] == "false"
+
+    serde["Parameters"]["parquet.column.index.access"] = "true"
+
+    with pytest.raises(DownstreamCommitConflict, match="differs"):
+        catalogue.read(
+            database=registration.database,
+            table=registration.table,
+        )
