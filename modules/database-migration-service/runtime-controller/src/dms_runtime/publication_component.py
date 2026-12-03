@@ -7,6 +7,7 @@ from typing import Any, Protocol
 from dms_runtime.batch_processing import ProcessingCompletion
 from dms_runtime.downstream_commit_adapter import DownstreamCommitConflict
 from dms_runtime.processing_result_store import MAX_RESULT_BYTES
+from dms_runtime.downstream_context import validate_request_context
 from ingestion_registry.references import S3ObjectReference
 
 
@@ -125,9 +126,27 @@ class PublicationTarget:
             ) from error
 
         commit_prefix = f"{self._prefix}commits/{history_operation_id}/"
-        expected_location = (
-            f"s3://{self._bucket}/{self._prefix}data/{history_operation_id}/"
-        )
+        expected_identity = {}
+
+        if "execution_context" in request:
+            try:
+                validate_request_context(dict(request))
+            except ValueError as error:
+                raise DownstreamCommitConflict(
+                    "Publication requires a valid execution context"
+                ) from error
+
+            context = request["execution_context"]
+            ingestion_version = context["ingestion_version"]
+            data_prefix = f"{self._prefix}version={ingestion_version}/"
+            expected_identity = {
+                "ingestion_version": ingestion_version,
+                "table_identity": context["table_identity"],
+            }
+        else:
+            data_prefix = f"{self._prefix}data/{history_operation_id}/"
+
+        expected_location = f"s3://{self._bucket}/{data_prefix}"
         if (
             history.bucket_name != self._bucket
             or not history.object_key.startswith(commit_prefix)
@@ -148,6 +167,10 @@ class PublicationTarget:
             or document.get("table") != expected_table
             or document.get("contract") != pinned_contract
             or not isinstance(output, dict)
+            or any(
+                output.get(field) != value
+                for field, value in expected_identity.items()
+            )
             or output.get("history_location") != history_location
             or output.get("contract") != asdict(contract)
             or not isinstance(output.get("objects"), list)

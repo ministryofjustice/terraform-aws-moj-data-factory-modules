@@ -41,6 +41,17 @@ module "batch_controller" {
       "raw_history" => [runtime.qualified_function_arn]
       if service == each.key
     },
+    {
+      for service, runtime in module.publication :
+      "publication" => distinct(concat(
+        [runtime.qualified_function_arn],
+        [
+          for version in sort(tolist(lookup(var.retained_publication_receiver_versions, service, toset([])))) :
+          replace(runtime.qualified_function_arn, "/:[0-9]+$/", ":${version}")
+        ]
+      ))
+      if service == each.key
+    },
   )
 
   log_retention_days = var.log_retention_days

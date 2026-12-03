@@ -12,6 +12,7 @@ from dms_runtime.batch_component_adapters import (
     ComponentTargetUnavailable,
     build_component_factories,
     read_component_targets,
+    LambdaPublicationAdapter,
 )
 from dms_runtime.ownership import RuntimeContext
 from dms_runtime.processing_adapter import BatchProcessingAdapter
@@ -331,3 +332,64 @@ def test_invalid_configuration_rejected_before_clients(bootstrap_setup):
         )
 
     session.client.assert_not_called()
+
+def test_publication_submit_and_lookup_use_the_same_operation():
+    operation_id = "a" * 64
+    fingerprint = "b" * 64
+    request = {"ingestion_id": "ingestion-one"}
+    reference = {
+        "kind": "publication-result",
+        "glue_database": "example_history",
+        "glue_table": "example_v3",
+        "history_location": "s3://history-bucket/history/version=3/",
+        "history_commit_id": "c" * 64,
+    }
+    response = {
+        "response_version": 1,
+        "operation_id": operation_id,
+        "ingestion_id": request["ingestion_id"],
+        "request_fingerprint": fingerprint,
+        "status": "ACCEPTED",
+    }
+    events = []
+
+    def invoke(event):
+        events.append(event)
+        return response
+
+    adapter = LambdaPublicationAdapter(invoke)
+
+    assert adapter.submit(
+        operation_id=operation_id,
+        request_fingerprint=fingerprint,
+        request=request,
+    ) is None
+
+    response.update(status="SUCCEEDED", result_reference=reference)
+    completion = adapter.lookup(operation_id=operation_id)
+
+    assert completion.operation_id == operation_id
+    assert completion.ingestion_id == request["ingestion_id"]
+    assert completion.request_fingerprint == fingerprint
+    assert completion.result_reference == reference
+    assert events == [
+        {
+            "request_version": 1,
+            "action": "submit_publication",
+            "operation_id": operation_id,
+            "request_fingerprint": fingerprint,
+            "request": request,
+        },
+        {
+            "request_version": 1,
+            "action": "lookup_publication",
+            "operation_id": operation_id,
+        },
+    ]
+
+    response["result_reference"] = {
+        **reference,
+        "history_commit_id": "invalid",
+    }
+    with pytest.raises(ComponentProtocolError, match="durable Glue and History"):
+        adapter.lookup(operation_id=operation_id)

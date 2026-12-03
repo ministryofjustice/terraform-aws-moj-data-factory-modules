@@ -327,6 +327,23 @@ run "processing_exposes_the_published_receiver_for_one_service" {
 
   variables {
     batch_controller_services = ["sandbox-postgres"]
+    raw_history_runtimes = jsondecode(
+      file("tests/fixtures/raw-history-runtimes.json")
+    )
+    retained_publication_receiver_versions = {
+      sandbox-postgres = ["6", "7"]
+    }
+
+    publication_runtimes = {
+      sandbox-postgres = {
+        schema_name            = "public"
+        table_name             = "dms_integration_test"
+        profile                = "sandbox"
+        glue_database          = "publication_dev"
+        max_archive_bytes      = 1048576
+        operations_kms_key_arn = "arn:aws:kms:eu-west-2:111122223333:key/11111111-1111-4111-8111-111111111111"
+      }
+    }
     processing_runtimes = {
       sandbox-postgres = {
         operations_kms_key_arn = "arn:aws:kms:eu-west-2:111122223333:key/11111111-1111-4111-8111-111111111111"
@@ -362,6 +379,28 @@ run "processing_exposes_the_published_receiver_for_one_service" {
     }
   }
 
+  override_module {
+    target = module.publication["sandbox-postgres"]
+
+    outputs = {
+      qualified_function_arn = "arn:aws:lambda:eu-west-2:111122223333:function:sandbox-sandbox-postgres-publication:7"
+    }
+  }
+
+  assert {
+    condition     = toset(keys(output.publication_runtimes)) == toset(["sandbox-postgres"])
+    error_message = "Only the opted-in service should expose a Publication runtime."
+  }
+
+  assert {
+    condition = (
+      toset(keys(output.publication_runtimes["sandbox-postgres"].component_targets)) == toset(["sandbox"]) &&
+      output.publication_runtimes["sandbox-postgres"].component_targets["sandbox"].kind == "lambda" &&
+      output.publication_runtimes["sandbox-postgres"].component_targets["sandbox"].arn == "arn:aws:lambda:eu-west-2:111122223333:function:sandbox-sandbox-postgres-publication:7"
+    )
+    error_message = "The compiled sandbox Publication profile must expose the numbered receiver ARN."
+  }
+
   assert {
     condition     = toset(keys(output.processing_runtimes)) == toset(["sandbox-postgres"])
     error_message = "Only sandbox-postgres should expose a Processing runtime."
@@ -383,5 +422,16 @@ run "processing_exposes_the_published_receiver_for_one_service" {
   assert {
     condition     = toset(keys(output.batch_controllers)) == toset(["sandbox-postgres"])
     error_message = "Only sandbox-postgres should expose a batch controller."
+  }
+
+  assert {
+    condition = (
+      tolist(module.batch_controller["sandbox-postgres"].component_targets["publication"]) ==
+      tolist([
+        "arn:aws:lambda:eu-west-2:111122223333:function:sandbox-sandbox-postgres-publication:7",
+        "arn:aws:lambda:eu-west-2:111122223333:function:sandbox-sandbox-postgres-publication:6",
+      ])
+    )
+    error_message = "The controller must allow the current and retained Publication receivers exactly once."
   }
 }

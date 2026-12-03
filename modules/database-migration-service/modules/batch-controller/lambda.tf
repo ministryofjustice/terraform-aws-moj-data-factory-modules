@@ -41,7 +41,7 @@ resource "aws_lambda_function" "batch" {
   lifecycle {
     precondition {
       condition = (
-        length(setsubtract(toset(keys(var.component_targets)), toset(["processing", "raw_history"]))) == 0 &&
+        length(setsubtract(toset(keys(var.component_targets)), toset(["processing", "raw_history", "publication"]))) == 0 &&
         length(jsonencode(var.component_targets)) <= 2048 &&
         alltrue([
           for arn in local.component_target_arns :
@@ -51,7 +51,7 @@ resource "aws_lambda_function" "batch" {
           ))
         ])
       )
-      error_message = "Use processing or raw_history targets with numbered Lambda versions in the service account and region. The target map must fit within 2048 bytes."
+      error_message = "Use processing, raw_history or publication targets with numbered Lambda versions in the service account and region. The target map must fit within 2048 bytes."
     }
 
     precondition {
