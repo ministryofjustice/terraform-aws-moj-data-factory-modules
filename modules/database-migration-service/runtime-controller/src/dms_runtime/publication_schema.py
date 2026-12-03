@@ -26,6 +26,12 @@ def _column_type(spec, actual):
         spec = non_null[0]
 
     if isinstance(spec, str):
+        if spec == "int":
+            if pa.types.is_int8(actual):
+                return "tinyint"
+            if pa.types.is_int16(actual):
+                return "smallint"
+
         expected, glue_type = _SCALARS[spec]
         return glue_type if actual == expected else None
 

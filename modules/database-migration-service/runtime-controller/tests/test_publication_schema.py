@@ -102,3 +102,28 @@ def test_publication_checks_local_timestamp_and_uuid_types(
     assert resolve_publication_columns(avro, schemas) == [
         {"Name": "value", "Type": expected}
     ]
+
+@pytest.mark.parametrize(
+    ("arrow_type", "glue_type"),
+    [
+        (pa.int8(), "tinyint"),
+        (pa.int16(), "smallint"),
+        (pa.int32(), "int"),
+    ],
+)
+def test_publication_preserves_signed_integer_width(arrow_type, glue_type):
+    avro = contract({"name": "value", "type": ["null", "int"]})
+    schemas = [pa.schema([("value", arrow_type)])]
+
+    assert resolve_publication_columns(avro, schemas) == [
+        {"Name": "value", "Type": glue_type}
+    ]
+
+
+@pytest.mark.parametrize("arrow_type", [pa.int64(), pa.uint16()])
+def test_publication_rejects_incompatible_avro_int_width(arrow_type):
+    avro = contract({"name": "value", "type": "int"})
+    schemas = [pa.schema([("value", arrow_type)])]
+
+    with pytest.raises(DownstreamCommitConflict, match="differs from the contract"):
+        resolve_publication_columns(avro, schemas)

@@ -33,6 +33,9 @@ class GluePublicationCatalogue:
         self._database = database
         self._table = table
         self._resolve_columns = resolve_columns
+        self._cached_columns: (
+            tuple[CatalogueRegistration, list[dict[str, str]]] | None
+        ) = None
 
     def create(self, registration: CatalogueRegistration) -> None:
         self._check_name(registration.database, registration.table)
@@ -128,14 +131,18 @@ class GluePublicationCatalogue:
     def _storage_descriptor(
         self, registration: CatalogueRegistration
     ) -> dict[str, Any]:
-        columns = self._resolve_columns(registration)
-        if not columns:
-            raise DownstreamCommitConflict(
-                "Publication requires a verified Parquet schema"
-            )
+        if self._cached_columns is None or self._cached_columns[0] != registration:
+            columns = self._resolve_columns(registration)
+            if not columns:
+                raise DownstreamCommitConflict(
+                    "Publication requires a verified Parquet schema"
+                )
+            self._cached_columns = (registration, columns)
+
+        _, columns = self._cached_columns
 
         return {
-            "Columns": columns,
+            "Columns": [dict(column) for column in columns],
             "Location": registration.history_location,
             "InputFormat": (
                 "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat"

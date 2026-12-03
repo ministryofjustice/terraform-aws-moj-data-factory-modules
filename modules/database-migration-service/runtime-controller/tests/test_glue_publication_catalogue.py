@@ -3,6 +3,7 @@ from dataclasses import replace
 
 import pytest
 from botocore.exceptions import ClientError
+from unittest.mock import Mock
 
 from dms_runtime.downstream_commit_adapter import DownstreamCommitConflict
 from dms_runtime.glue_publication_catalogue import GluePublicationCatalogue
@@ -177,3 +178,28 @@ def test_rejects_table_with_changed_parquet_column_access(
             database=registration.database,
             table=registration.table,
         )
+
+def test_read_back_reuses_verified_columns_and_checks_fresh_glue_table(
+    glue, catalogue, registration, monkeypatch
+):
+    resolve_columns = Mock(
+        return_value=[{"Name": "id", "Type": "bigint"}]
+    )
+    monkeypatch.setattr(catalogue, "_resolve_columns", resolve_columns)
+
+    catalogue.create(registration)
+    assert catalogue.read(
+        database=registration.database,
+        table=registration.table,
+    ) == registration
+    resolve_columns.assert_called_once_with(registration)
+
+    glue.table["StorageDescriptor"]["Columns"][0]["Type"] = "string"
+
+    with pytest.raises(DownstreamCommitConflict, match="differs"):
+        catalogue.read(
+            database=registration.database,
+            table=registration.table,
+        )
+
+    resolve_columns.assert_called_once_with(registration)
