@@ -52,7 +52,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "lambda" {
     id     = "manage-noncurrent-versions"
     status = "Enabled"
 
-    # Optional: Move non-current versions to cheaper storage first
+    # Move non-current versions to cheaper storage first
     noncurrent_version_transition {
       noncurrent_days = 30
       storage_class   = "STANDARD_IA"
@@ -61,7 +61,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "lambda" {
     # Permanently delete non-current versions after a set number of days
     noncurrent_version_expiration {
       noncurrent_days           = 90
-      newer_noncurrent_versions = 3 # Optional: keep at least the 3 most recent previous versions
+      newer_noncurrent_versions = 3
     }
   }
   
@@ -115,7 +115,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "landing" {
     id     = "manage-noncurrent-versions"
     status = "Enabled"
 
-    # Optional: Move non-current versions to cheaper storage first
+    # Move non-current versions to cheaper storage first
     noncurrent_version_transition {
       noncurrent_days = 30
       storage_class   = "STANDARD_IA"
@@ -124,7 +124,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "landing" {
     # Permanently delete non-current versions after a set number of days
     noncurrent_version_expiration {
       noncurrent_days           = 90
-      newer_noncurrent_versions = 3 # Optional: keep at least the 3 most recent previous versions
+      newer_noncurrent_versions = 3
     }
   } 
 }
@@ -212,7 +212,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "raw_history" {
     id     = "manage-noncurrent-versions"
     status = "Enabled"
 
-    # Optional: Move non-current versions to cheaper storage first
+    # Move non-current versions to cheaper storage first
     noncurrent_version_transition {
       noncurrent_days = 30
       storage_class   = "STANDARD_IA"
@@ -221,7 +221,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "raw_history" {
     # Permanently delete non-current versions after a set number of days
     noncurrent_version_expiration {
       noncurrent_days           = 90
-      newer_noncurrent_versions = 3 # Optional: keep at least the 3 most recent previous versions
+      newer_noncurrent_versions = 3
     }
   } 
 }
@@ -285,7 +285,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "invalid" {
     id     = "manage-noncurrent-versions"
     status = "Enabled"
 
-    # Optional: Move non-current versions to cheaper storage first
+    # Move non-current versions to cheaper storage first
     noncurrent_version_transition {
       noncurrent_days = 30
       storage_class   = "STANDARD_IA"
@@ -294,7 +294,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "invalid" {
     # Permanently delete non-current versions after a set number of days
     noncurrent_version_expiration {
       noncurrent_days           = 90
-      newer_noncurrent_versions = 3 # Optional: keep at least the 3 most recent previous versions
+      newer_noncurrent_versions = 3
     }
   } 
 }
