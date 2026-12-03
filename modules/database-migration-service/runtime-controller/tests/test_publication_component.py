@@ -36,6 +36,16 @@ def fingerprint(document):
 @pytest.fixture(params=[False, True], ids=["legacy-history", "versioned-history"])
 def publication_setup(pinned_inputs, request):
     verifier, history_request, _, _, _ = pinned_inputs
+    history_request["deployment"]["table"] = {
+        **history_request["deployment"]["table"],
+        "contract": {
+            "namespace": "uk.gov.justice.contracts",
+            "strategy": "generate_if_missing",
+        },
+        "history_profile": "standard",
+        "processing_profile": "standard",
+        "publication_profile": "sandbox",
+    }
     table_identity = None
 
     if request.param:
@@ -222,6 +232,39 @@ def test_publication_rejects_bad_history_checksum_before_catalogue_write(
     }
 
     with pytest.raises(DownstreamCommitConflict, match="checksum differs"):
+        build_adapter().submit(
+            operation_id=arguments["operation_id"],
+            request_fingerprint=fingerprint(changed),
+            request=changed,
+        )
+
+    catalogue.create.assert_not_called()
+    catalogue.read.assert_not_called()
+
+@pytest.mark.parametrize(
+    "publication_setup", [False], indirect=True, ids=["legacy-history"]
+)
+def test_publication_rejects_wrong_history_table_before_catalogue_write(
+    publication_setup,
+):
+    build_adapter, catalogue, arguments = publication_setup
+    request = arguments["request"]
+    deployment = request["deployment"]
+    changed = {
+        **request,
+        "deployment": {
+            **deployment,
+            "table": {
+                **deployment["table"],
+                "table_name": "different_table",
+            },
+        },
+    }
+
+    with pytest.raises(
+        DownstreamCommitConflict,
+        match="History commit does not match the pinned Publication request",
+    ):
         build_adapter().submit(
             operation_id=arguments["operation_id"],
             request_fingerprint=fingerprint(changed),
