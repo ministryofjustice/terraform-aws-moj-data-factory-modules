@@ -4,6 +4,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from dms_runtime.batch_bootstrap import _ConfiguredBatchStage
 from dms_runtime.batch_downstream import (
     BatchDownstream,
     BatchPrerequisiteMissing,
@@ -16,6 +17,7 @@ from dms_runtime.batch_processing import (
     ProcessingCompletion,
     ProcessingFailed,
 )
+from dms_runtime.downstream_binding_lookup import DownstreamComponentLookup
 from ingestion_registry.admission import IngestionRegistry
 from ingestion_registry.identity import TableIdentity
 from ingestion_registry.ownership import IngestionOwnership, OwnershipLost
@@ -301,6 +303,7 @@ def test_raw_history_commits_while_processing_is_running(processing_setup):
     processing_adapter.submit.assert_called_once()
     history_adapter.submit.assert_called_once()
 
+
 @pytest.mark.parametrize(
     "mismatched_field",
     [None, "history_commit_id", "history_location"],
@@ -445,13 +448,62 @@ def test_publication_waits_for_processing_and_recovers_lost_response(
         publication_adapter.submit.assert_called_once()
         return
 
-    result = publication.advance(claim)
+    original_request = publication_adapter.submit.call_args.kwargs["request"]
+    reservation = pending["result_reference"]
+    replacement_target = {
+        "profile": "sandbox",
+        "kind": "lambda",
+        "arn": "arn:aws:lambda:eu-west-2:111122223333:function:publication:2",
+    }
+
+    lookup = Mock(spec=DownstreamComponentLookup)
+    lookup.resolve.return_value = original_request["deployment"]
+    lookup.resolve_publication_receiver.return_value = replacement_target
+
+    def lookup_saved_operation(*, operation_id):
+        completion = completions[operation_id]
+        assert completion.operation_id == reservation["operation_id"]
+        assert completion.request_fingerprint == reservation["request_fingerprint"]
+        return completion
+
+    replacement_adapter = Mock(spec=["submit", "lookup"])
+    replacement_adapter.lookup.side_effect = lookup_saved_operation
+    factory = Mock(return_value=replacement_adapter)
+    recovered_publication = _ConfiguredBatchStage(
+        component="publication",
+        stage_type=BatchPublication,
+        lookup=lookup,
+        progress=progress,
+        adapter_factory=factory,
+        reconciliation_required=False,
+    )
+
+    result = recovered_publication.advance(claim)
 
     assert result["status"] == "SUCCEEDED"
     assert result["result_reference"]["operation_id"] == operation_id
     assert result["result_reference"]["glue_table"] == "example_v1"
-    publication_adapter.lookup.assert_called_once_with(operation_id=operation_id)
+    lookup.resolve_publication_receiver.assert_called_once_with(
+        claim.ingestion_id, original_request["deployment"]
+    )
+    factory.assert_called_once_with(replacement_target)
+    publication_adapter.lookup.assert_not_called()
     publication_adapter.submit.assert_called_once()
+
+    completed_stage = progress.read_stage(
+        ingestion_id=claim.ingestion_id,
+        stage="PUBLICATION",
+    )
+    replay = recovered_publication.advance(claim)
+
+    assert replay["status"] == "SUCCEEDED"
+    assert replay["result_reference"] == result["result_reference"]
+    assert progress.read_stage(
+        ingestion_id=claim.ingestion_id,
+        stage="PUBLICATION",
+    ) == completed_stage
+    replacement_adapter.lookup.assert_called_once_with(operation_id=operation_id)
+    replacement_adapter.submit.assert_not_called()
     processing_adapter.submit.assert_not_called()
     history_adapter.submit.assert_not_called()
 
@@ -532,6 +584,7 @@ def test_renewed_batch_owner_can_poll_past_original_expiry(processing_setup):
 
     adapter.lookup.assert_called_once_with(operation_id=operation_id)
     assert adapter.submit.call_count == 2
+
 
 @pytest.mark.parametrize("matching_fingerprint", [True, False])
 def test_processing_failed_lookup_preserves_reservation(matching_fingerprint):

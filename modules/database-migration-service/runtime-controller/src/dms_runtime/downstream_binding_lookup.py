@@ -169,3 +169,54 @@ class DownstreamComponentLookup:
         }
 
         return result
+
+    def recover_publication(
+        self,
+        claim,
+        *,
+        catalog_reference,
+        expected_receiver_arn,
+        allowed_targets,
+    ):
+        if self.component != "publication":
+            raise ValueError("This recovery action is for Publication")
+
+        base = self.base.resolve(claim.ingestion_id)
+        target = self._target(base, catalog_reference)
+        if target["arn"] not in allowed_targets:
+            raise DownstreamBindingConflict(
+                "Replacement Publication receiver is outside the controller allowlist"
+            )
+
+        return self.bindings.recover_publication(
+            claim,
+            base_binding=base,
+            catalog_reference=catalog_reference,
+            target=target,
+            expected_receiver_arn=expected_receiver_arn,
+        )
+
+    def resolve_publication_receiver(self, ingestion_id, deployment):
+        original = deployment.get("component_bindings", {}).get("publication")
+        recovery = self.bindings.read_publication_recovery(ingestion_id)
+        if recovery is None:
+            return original
+
+        binding = deployment.get("downstream_binding", {})
+        if (
+            binding.get("component") != "publication"
+            or binding.get("binding_sha256") is None
+            or binding["binding_sha256"] != recovery["original_binding_sha256"]
+        ):
+            raise DownstreamBindingConflict(
+                "Publication recovery differs from the pinned deployment"
+            )
+
+        reference = S3ObjectReference(**recovery["catalog_reference"])
+        base = self.base.resolve(ingestion_id)
+        target = self._target(base, reference)
+        if target != recovery["target"]:
+            raise DownstreamBindingConflict(
+                "Replacement Publication receiver differs from its catalogue"
+            )
+        return target

@@ -75,7 +75,7 @@ def build_handler(
                 "Publication request differs from the configured Registry context"
             )
 
-        target = deployment.get("component_bindings", {}).get("publication")
+        target = lookup.resolve_publication_receiver(ingestion_id, deployment)
         profile = settings["profile"]
         if (
             deployment["table"].get("publication_profile") != profile

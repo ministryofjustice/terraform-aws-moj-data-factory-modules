@@ -273,3 +273,84 @@ def test_lost_write_response_recovers_original_pin(
     )
 
     assert setup["pin"]() == stored
+
+def test_publication_recovery_preserves_original_pin_and_operation(setup):
+    bindings = setup["bindings"]
+    claim = setup["claim"]
+    progress = setup["progress"]
+    base_binding = setup["binding"]
+
+    original_target = {
+        "profile": "sandbox",
+        "kind": "lambda",
+        "arn": "arn:aws:lambda:eu-west-2:111122223333:function:publication:1",
+    }
+    replacement_target = {
+        **original_target,
+        "arn": "arn:aws:lambda:eu-west-2:111122223333:function:publication:2",
+    }
+    replacement_catalogue = S3ObjectReference(
+        bucket_name="example-config",
+        object_key="published/components.json",
+        version_id="catalog-two",
+        sha256="e" * 64,
+    )
+    original_pin = setup["pin"](
+        component="publication",
+        target=original_target,
+    )
+
+    reservation = {
+        "kind": "publication-operation",
+        "operation_id": digest(
+            {"ingestion_id": claim.ingestion_id, "stage": "PUBLICATION"}
+        ),
+        "request_fingerprint": "f" * 64,
+        "context_version": "1",
+    }
+    progress.record_stage(
+        claim,
+        stage="PUBLICATION",
+        status="RUNNING",
+        update_id="publication-started",
+        expected_revision=0,
+        result_reference=reservation,
+    )
+    stage_before = progress.read_stage(
+        ingestion_id=claim.ingestion_id,
+        stage="PUBLICATION",
+    )
+
+    recovery_args = {
+        "base_binding": base_binding,
+        "catalog_reference": replacement_catalogue,
+        "target": replacement_target,
+        "expected_receiver_arn": original_target["arn"],
+    }
+    recovery = bindings.recover_publication(claim, **recovery_args)
+
+    assert recovery["target"] == replacement_target
+    assert recovery["previous_receiver_arn"] == original_target["arn"]
+    assert recovery["operation_reference"] == reservation
+    assert bindings.recover_publication(claim, **recovery_args) == recovery
+    assert bindings.read(
+        ingestion_id=claim.ingestion_id,
+        component="publication",
+        base_binding=base_binding,
+    ) == original_pin
+    assert progress.read_stage(
+        ingestion_id=claim.ingestion_id,
+        stage="PUBLICATION",
+    ) == stage_before
+
+    with pytest.raises(DownstreamBindingConflict, match="receiver changed"):
+        bindings.recover_publication(
+            claim,
+            **{
+                **recovery_args,
+                "expected_receiver_arn": original_target["arn"].rsplit(":", 1)[0]
+                + ":3",
+            },
+        )
+
+    assert bindings.read_publication_recovery(claim.ingestion_id) == recovery

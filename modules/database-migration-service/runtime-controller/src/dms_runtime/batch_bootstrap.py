@@ -38,6 +38,7 @@ from dms_runtime.downstream_binding_lookup import DownstreamComponentLookup
 from dms_runtime.component_binding_action import (
     ACTION as PIN_COMPONENT_ACTION,
     build_component_binding_entry_point,
+    RECOVER_PUBLICATION_ACTION,
 )
 
 
@@ -84,6 +85,15 @@ class _ConfiguredBatchStage:
 
         deployment = self._lookup.resolve(claim.ingestion_id)
         target = deployment.get("component_bindings", {}).get(self._component)
+
+        if (
+            self._component == "publication"
+            and isinstance(self._lookup, DownstreamComponentLookup)
+        ):
+            target = self._lookup.resolve_publication_receiver(
+                claim.ingestion_id,
+                deployment,
+            )
 
         if not isinstance(target, dict) or not target:
             raise BatchComponentUnavailable(
@@ -261,12 +271,16 @@ def build_handler(
     binding_entry = build_component_binding_entry_point(
         registry=registry,
         lookup=lookup,
+        publication_targets=targets.get("publication", ()),
     )
 
     def entry_point(event, context):
         if (
             isinstance(event, dict)
-            and event.get("action") == PIN_COMPONENT_ACTION
+            and event.get("action") in {
+                PIN_COMPONENT_ACTION,
+                RECOVER_PUBLICATION_ACTION,
+            }
         ):
             if context_version != "1":
                 raise ValueError(

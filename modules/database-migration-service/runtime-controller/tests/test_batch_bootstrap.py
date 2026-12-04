@@ -345,33 +345,23 @@ def test_context_v1_uses_component_lookup(
         },
     }
 
-    selected = Mock()
-    selected.resolve.return_value = deployment
     lookups = {}
+    selected_component = deployment["downstream_binding"]["component"]
 
-    def component_lookup(
-        base_lookup,
-        *,
-        component,
-        registry,
-    ):
-        assert base_lookup is base
-
-        selected_component = deployment[
-            "downstream_binding"
-        ]["component"]
-
-        lookups[component] = (
-            selected
-            if component == selected_component
-            else Mock()
-        )
-        return lookups[component]
+    class ComponentLookupStub:
+        def __init__(self, base_lookup, *, component, registry):
+            assert base_lookup is base
+            self.resolve = Mock()
+            self.resolve_publication_receiver = Mock()
+            if component == selected_component:
+                self.resolve.return_value = deployment
+                self.resolve_publication_receiver.return_value = target
+            lookups[component] = self
 
     monkeypatch.setattr(
         batch_bootstrap,
         "DownstreamComponentLookup",
-        component_lookup,
+        ComponentLookupStub,
     )
 
     operation = Mock()
@@ -396,6 +386,8 @@ def test_context_v1_uses_component_lookup(
             component: adapter_factory,
         },
     )
+
+    selected = lookups[component]
 
     result = handler(
         {**event, "action": action},
