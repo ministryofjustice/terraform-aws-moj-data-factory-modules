@@ -398,6 +398,9 @@ def test_publication_bootstrap_checks_registry_scope(
 
     lookup = Mock()
     lookup.resolve.return_value = pinned_deployment
+    lookup.resolve_publication_receiver.return_value = (
+        pinned_deployment["component_bindings"]["publication"]
+    )
     monkeypatch.setattr(
         publication_bootstrap, "DownstreamComponentLookup", Mock(return_value=lookup)
     )

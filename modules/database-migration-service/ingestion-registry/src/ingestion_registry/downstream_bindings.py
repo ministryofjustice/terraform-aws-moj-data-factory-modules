@@ -541,3 +541,163 @@ class DownstreamBindings(IngestionProgress):
             record = current
 
         return copy.deepcopy(record)
+
+    def read_publication_recovery(self, ingestion_id):
+        return self.registry._read(
+            f"INGESTION#{ingestion_id}",
+            "DOWNSTREAM_RECOVERY#publication",
+        )
+
+    def recover_publication(
+        self,
+        claim,
+        *,
+        base_binding,
+        catalog_reference,
+        target,
+        expected_receiver_arn,
+    ):
+        if not isinstance(claim, OwnershipClaim):
+            raise ValueError("An ingestion ownership claim is required")
+
+        ingestion_id = claim.ingestion_id
+        pk = f"INGESTION#{ingestion_id}"
+        sk = "DOWNSTREAM_RECOVERY#publication"
+
+        original = self.read(
+            ingestion_id=ingestion_id,
+            component="publication",
+            base_binding=base_binding,
+        )
+        if original is None:
+            raise DownstreamBindingConflict("Publication has no original pin")
+
+        payload, results = self._payload(
+            ingestion_id,
+            "publication",
+            base_binding,
+            catalog_reference,
+            target,
+        )
+
+        recovery = self.read_publication_recovery(ingestion_id)
+        if (
+            recovery is not None
+            and recovery.get("original_binding_sha256")
+            != original["binding_sha256"]
+        ):
+            raise DownstreamBindingConflict(
+                "Publication recovery differs from the original binding"
+            )
+
+        original_arn = original["payload"]["target"]["arn"]
+        current_arn = recovery["target"]["arn"] if recovery else original_arn
+        replacement_arn = target["arn"]
+
+        replay = (
+            recovery is not None
+            and recovery["previous_receiver_arn"] == expected_receiver_arn
+            and recovery["target"] == payload["target"]
+            and recovery["catalog_reference"] == payload["catalog_reference"]
+        )
+
+        if not replay and current_arn != expected_receiver_arn:
+            raise DownstreamBindingConflict(
+                "Publication receiver changed before recovery"
+            )
+
+        function, replacement_version = replacement_arn.rsplit(":", 1)
+        expected_function, _, expected_version = expected_receiver_arn.rpartition(":")
+        if (
+            function != expected_function
+            or not expected_version.isascii()
+            or not expected_version.isdecimal()
+            or int(replacement_version) <= int(expected_version)
+        ):
+            raise DownstreamBindingConflict(
+                "Recovery requires a newer version of the same Publication Lambda"
+            )
+
+        stage = self.read_stage(
+            ingestion_id=ingestion_id,
+            stage="PUBLICATION",
+        )
+        if (
+            stage is None
+            or stage.get("status") != "RUNNING"
+            or not stage.get("result_reference")
+        ):
+            raise DownstreamBindingConflict(
+                "Recovery requires a running Publication operation"
+            )
+
+        now = self.clock()
+        actions, check = self._pin_checks(claim, payload, results, now)
+        actions.extend(
+            [
+                check(
+                    pk,
+                    "DOWNSTREAM_BINDING#publication",
+                    "binding_sha256 = :original",
+                    {":original": original["binding_sha256"]},
+                ),
+                check(
+                    pk,
+                    "STAGE#PUBLICATION",
+                    "#status = :running AND revision = :revision "
+                    "AND result_reference = :reference",
+                    {
+                        ":running": "RUNNING",
+                        ":revision": stage["revision"],
+                        ":reference": stage["result_reference"],
+                    },
+                    {"#status": "status"},
+                ),
+            ]
+        )
+
+        if replay:
+            actions.append(
+                check(
+                    pk,
+                    sk,
+                    "recovery_sha256 = :current",
+                    {":current": recovery["recovery_sha256"]},
+                )
+            )
+            self._commit(actions)
+            return copy.deepcopy(recovery)
+
+        record = {
+            "pk": pk,
+            "sk": sk,
+            "record_type": "PUBLICATION_RECEIVER_RECOVERY",
+            "original_binding_sha256": original["binding_sha256"],
+            "previous_receiver_arn": current_arn,
+            "target": payload["target"],
+            "catalog_reference": payload["catalog_reference"],
+            "operation_reference": _plain(stage["result_reference"]),
+            "execution_id": claim.execution_id,
+            "fencing_token": claim.fencing_token,
+            "created_at": datetime.fromtimestamp(now, tz=timezone.utc).isoformat(),
+        }
+        record["recovery_sha256"] = _sha(_plain(record))
+
+        if recovery is None:
+            actions.append(self.registry._put_new(record))
+        else:
+            actions.append(
+                {
+                    "Put": {
+                        "TableName": self.registry.table_name,
+                        "Item": self.registry._encode(record),
+                        "ConditionExpression": "recovery_sha256 = :current",
+                        "ExpressionAttributeValues": self.registry._encode(
+                            {":current": recovery["recovery_sha256"]}
+                        ),
+                    }
+                }
+            )
+
+        self._commit(actions)
+        return copy.deepcopy(record)
