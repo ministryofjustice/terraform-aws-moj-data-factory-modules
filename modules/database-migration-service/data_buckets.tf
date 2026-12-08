@@ -90,6 +90,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "landing" {
 
   rule {
     apply_server_side_encryption_by_default {
+      kms_master_key_id = aws_kms_key.dms_test.arn
       sse_algorithm = "aws:kms"
     }
   }
@@ -107,7 +108,7 @@ data "aws_iam_policy_document" "landing_enforce_kms" {
       identifiers = ["*"]
     }
 
-    resources = ["${aws_s3_bucket.secure_bucket.arn}/*"]
+    resources = ["${aws_s3_bucket.landing.arn}/*"]
 
     condition {
       test     = "StringNotEquals"
@@ -125,7 +126,7 @@ data "aws_iam_policy_document" "landing_enforce_kms" {
       identifiers = ["*"]
     }
 
-    resources = ["${aws_s3_bucket.secure_bucket.arn}/*"]
+    resources = ["${aws_s3_bucket.landing.arn}/*"]
 
     condition {
       test     = "StringNotEquals"
