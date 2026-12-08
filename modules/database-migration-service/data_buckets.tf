@@ -84,55 +84,21 @@ resource "aws_s3_bucket_versioning" "landing" {
   }
 }
 
-#trivy:ignore:AVD-AWS-0132 Uses AES256 encryption
+variable "use_kms" {
+  description = "Toggle between AES256 (false) and aws:kms (true) default encryption"
+  type        = bool
+  default     = false
+}
+
 resource "aws_s3_bucket_server_side_encryption_configuration" "landing" {
   bucket = aws_s3_bucket.landing.id
 
   rule {
     apply_server_side_encryption_by_default {
-      kms_master_key_id = aws_kms_key.dms_test.arn
-      sse_algorithm = "aws:kms"
+      sse_algorithm     = var.use_kms ? "aws:kms" : "AES256"
+      kms_master_key_id = var.use_kms ? aws_kms_key.dms_test.arn.arn : null
     }
-  }
-}
-
-data "aws_iam_policy_document" "landing_enforce_kms" {
-  # Deny uploads that do not use aws:kms
-  statement {
-    sid     = "DenyIncorrectEncryptionHeader"
-    effect  = "Deny"
-    actions = ["s3:PutObject"]
-
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-
-    resources = ["${aws_s3_bucket.landing.arn}/*"]
-
-    condition {
-      test     = "StringNotEqualsIfExists"
-      variable = "s3:x-amz-server-side-encryption"
-      values   = ["aws:kms"]
-    }
-  }
-    statement {
-    sid     = "DenyWrongKMSKey"
-    effect  = "Deny"
-    actions = ["s3:PutObject"]
-
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-
-    resources = ["${aws_s3_bucket.landing.arn}/*"]
-
-    condition {
-      test     = "StringNotEqualsIfExists"
-      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
-      values   = [aws_kms_key.dms_test.arn]
-    }
+    bucket_key_enabled = var.use_kms
   }
 }
 
