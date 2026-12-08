@@ -292,7 +292,6 @@ Glue/metadata schemas stay in sync.
 | <a name="output_validation_lambda_arn"></a> [validation\_lambda\_arn](#output\_validation\_lambda\_arn) | The ARN for the validation AWS Lambda function |
 <!-- prettier-ignore-end -->
 <!-- markdownlint-enable -->
-{{ .Content }}
-<!-- END_TF_DOCS -->
+<!-- END_TF_DOCS -->.
 
 <!-- prettier-ignore-end -->
