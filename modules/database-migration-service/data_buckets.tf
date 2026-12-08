@@ -90,9 +90,54 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "landing" {
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
+      sse_algorithm = "aws:kms"
     }
   }
+}
+
+data "aws_iam_policy_document" "landing_enforce_kms" {
+  # Deny uploads that do not use aws:kms
+  statement {
+    sid     = "DenyIncorrectEncryptionHeader"
+    effect  = "Deny"
+    actions = ["s3:PutObject"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    resources = ["${aws_s3_bucket.secure_bucket.arn}/*"]
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["aws:kms"]
+    }
+  }
+    statement {
+    sid     = "DenyWrongKMSKey"
+    effect  = "Deny"
+    actions = ["s3:PutObject"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    resources = ["${aws_s3_bucket.secure_bucket.arn}/*"]
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      values   = [aws_kms_key.dms_test.arn]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "landing_enforce_kms" {
+  bucket = aws_s3_bucket.secure_bucket.id
+  policy = data.aws_iam_policy_document.enforce_kms.json
 }
 
 # S3 bucket notification to enqueue object-created events for the
