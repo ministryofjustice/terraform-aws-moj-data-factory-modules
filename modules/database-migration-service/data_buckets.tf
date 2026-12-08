@@ -111,7 +111,7 @@ data "aws_iam_policy_document" "landing_enforce_kms" {
     resources = ["${aws_s3_bucket.landing.arn}/*"]
 
     condition {
-      test     = "StringNotEquals"
+      test     = "StringNotEqualsIfExists"
       variable = "s3:x-amz-server-side-encryption"
       values   = ["aws:kms"]
     }
