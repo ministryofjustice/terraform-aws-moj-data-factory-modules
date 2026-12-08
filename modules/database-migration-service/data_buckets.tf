@@ -102,11 +102,6 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "landing" {
   }
 }
 
-resource "aws_s3_bucket_policy" "landing_enforce_kms" {
-  bucket = aws_s3_bucket.secure_bucket.id
-  policy = data.aws_iam_policy_document.enforce_kms.json
-}
-
 # S3 bucket notification to enqueue object-created events for the
 # validation Lambda. Using SQS in front of Lambda gives us configurable
 # retry, backpressure during DMS bursts, a DLQ for poison messages, and
