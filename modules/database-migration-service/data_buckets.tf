@@ -84,14 +84,15 @@ resource "aws_s3_bucket_versioning" "landing" {
   }
 }
 
-#trivy:ignore:AVD-AWS-0132 Uses AES256 encryption
 resource "aws_s3_bucket_server_side_encryption_configuration" "landing" {
   bucket = aws_s3_bucket.landing.id
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
+      sse_algorithm     = var.use_kms ? "aws:kms" : "AES256"
+      kms_master_key_id = var.use_kms ? aws_kms_key.dms_test.arn.arn : null
     }
+    bucket_key_enabled = var.use_kms
   }
 }
 
