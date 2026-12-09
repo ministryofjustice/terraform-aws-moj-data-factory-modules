@@ -85,9 +85,8 @@ resource "aws_s3_bucket_versioning" "landing" {
 }
 
 variable "use_kms" {
+  type        = optional(bool, false)
   description = "Toggle between AES256 (false) and aws:kms (true) default encryption"
-  type        = bool
-  default     = false
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "landing" {
