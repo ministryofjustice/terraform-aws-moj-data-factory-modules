@@ -49,8 +49,9 @@ resource "aws_dms_s3_endpoint" "s3_target" {
   compression_type = "GZIP"
   data_format      = "parquet"
   encoding_type    = "rle-dictionary"
-  # tflint-ignore: aws_dms_s3_endpoint_invalid_encryption_mode # SSE_S3 is a valid DMS S3 value; ruleset is stale
-  encryption_mode                  = "SSE_S3"
+  
+  encryption_mode                  = var.output_bucket_kms_key_arn != "" ? "SSE_KMS" : "SSE_S3"
+  server_side_encryption_kms_key_id = var.output_bucket_kms_key_arn != ""  ? var.output_bucket_kms_key_arn : null
   include_op_for_full_load         = true
   parquet_timestamp_in_millisecond = true
   parquet_version                  = "parquet-2-0"
