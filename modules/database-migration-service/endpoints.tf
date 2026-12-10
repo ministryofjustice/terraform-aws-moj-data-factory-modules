@@ -50,8 +50,8 @@ resource "aws_dms_s3_endpoint" "s3_target" {
   data_format      = "parquet"
   encoding_type    = "rle-dictionary"
   
-  encryption_mode                  = var.use_kms ? "SSE_S3" : "SSE_KMS"
-  server_side_encryption_kms_key_id = var.use_kms ? aws_kms_key.dms_test.arn : null
+  encryption_mode                  = var.output_bucket_kms_key_arn != "" ? "SSE_KMS" : "SSE_S3"
+  server_side_encryption_kms_key_id = var.output_bucket_kms_key_arn != ""  ? var.output_bucket_kms_key_arn : null
   include_op_for_full_load         = true
   parquet_timestamp_in_millisecond = true
   parquet_version                  = "parquet-2-0"
