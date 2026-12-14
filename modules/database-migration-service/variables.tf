@@ -230,4 +230,7 @@ variable "independent_full_loads" {
   description = "A list of full load tasks to be set up for tables existing in the upstream database but not downstream, including the name of the task (excluding the database name and 'full-load') and the bucket and object reference within it where the table mapping json file for the task exists"
 }
 
-
+variable "use_postgres_settings" {
+  type        = optional(bool, false)
+  description = "True to use postgres_settings instead of extra_connection_attributes for endpoint source"
+}
