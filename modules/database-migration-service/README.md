@@ -30,11 +30,11 @@ _End-to-end DMS pipeline for Oracle to S3 replication with validation, landing, 
 
 ```hcl
 terraform {
-  required_version = ">= 1.0.0, < 2.0.0"
+  required_version = ">= 1.0.0, <= 1.17.3"
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 6.42"
+      version = "~> 6.42, <= 6.75.0"
     }
   }
 }
@@ -140,14 +140,14 @@ Glue/metadata schemas stay in sync.
 
 | Name | Version |
 |------|---------|
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.0.0, < 2.0.0 |
-| <a name="requirement_aws"></a> [aws](#requirement\_aws) | ~> 6.42 |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.0.0, <= 1.17.3 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | ~> 6.42, <= 6.75.0 |
 
 ## Providers
 
 | Name | Version |
 |------|---------|
-| <a name="provider_aws"></a> [aws](#provider\_aws) | ~> 6.42 |
+| <a name="provider_aws"></a> [aws](#provider\_aws) | ~> 6.42, <= 6.75.0 |
 
 ## Modules
 
