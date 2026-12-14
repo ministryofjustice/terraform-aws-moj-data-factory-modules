@@ -1,16 +1,4 @@
 # DMS Source Endpoint
-locals {
-  # Sensible default ECA for Postgres CDC. test_decoding ships with stock RDS
-  # Postgres; HeartbeatEnable prevents the replication slot from pinning WAL
-  # during idle periods. Consumer-supplied ECA wins if non-null.
-  default_postgres_source_eca = "PluginName=test_decoding;CaptureDDLs=N;HeartbeatEnable=true;HeartbeatFrequency=5;HeartbeatSchema=public;"
-
-  source_extra_connection_attributes = (
-    var.dms_source.engine_name == "postgres"
-    ? coalesce(var.dms_source.extra_connection_attributes, local.default_postgres_source_eca)
-    : var.dms_source.extra_connection_attributes
-  )
-}
 
 resource "aws_dms_endpoint" "source" {
   # checkov:skip=CKV_AWS_296: Encryption uses the AWS managed DMS key by design
@@ -25,7 +13,13 @@ resource "aws_dms_endpoint" "source" {
   port          = local.database_credentials["port"]
   ssl_mode     = var.dms_source.ssl_mode
 
-  extra_connection_attributes = local.source_extra_connection_attributes
+  postgres_settings {
+    plugin_name         = "test-decoding"
+    capture_ddls        = false
+    heartbeat_enable    = true
+    heartbeat_frequency = 5
+    heartbeat_schema    = "public"
+  }
 
   tags = merge(
     { Name = "${var.db}-source" },
