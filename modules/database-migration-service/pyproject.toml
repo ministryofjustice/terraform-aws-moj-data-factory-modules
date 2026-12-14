@@ -8,6 +8,7 @@ dependencies = [
     "aws-xray-sdk>=2.15.0",
     "backports-tarfile>=1.2.0",
     "dotenv>=0.9.9",
+    "python-dotenv>=1.2.2",
     "etl-manager>=9.0.1",
     "mojap-metadata>=1.16.0",
     "moto>=5.1.19",
