@@ -48,6 +48,7 @@ variable "dms_source" {
     extra_connection_attributes = optional(string)
     cdc_start_time              = optional(string)
     ssl_mode                    = optional(string)
+    use_postgres_settings       = optional(bool, false)
   })
 
   validation {
@@ -229,5 +230,3 @@ variable "independent_full_loads" {
   default     = {}
   description = "A list of full load tasks to be set up for tables existing in the upstream database but not downstream, including the name of the task (excluding the database name and 'full-load') and the bucket and object reference within it where the table mapping json file for the task exists"
 }
-
-
