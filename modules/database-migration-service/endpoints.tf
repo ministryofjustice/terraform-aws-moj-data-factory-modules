@@ -31,7 +31,7 @@ resource "aws_dms_endpoint" "source" {
   dynamic "postgres_settings" {
     for_each = var.dms_source.use_postgres_settings ? [1] : []
     content {
-      plugin_name         = "test-decoding"
+      plugin_name         = "test_decoding"
       capture_ddls        = false
       heartbeat_enable    = true
       heartbeat_frequency = 5
