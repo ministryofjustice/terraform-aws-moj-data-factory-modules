@@ -26,10 +26,10 @@ resource "aws_dms_endpoint" "source" {
   port          = local.database_credentials["port"]
   ssl_mode     = var.dms_source.ssl_mode
 
-  extra_connection_attributes = var.use_postgres_settings ? null : local.source_extra_connection_attributes
+  extra_connection_attributes = var.dms_source.use_postgres_settings ? null : local.source_extra_connection_attributes
   
   dynamic "postgres_settings" {
-    for_each = var.use_postgres_settings ? [1] : []
+    for_each = var.dms_source.use_postgres_settings ? [1] : []
     content {
       plugin_name         = "test-decoding"
       capture_ddls        = false
